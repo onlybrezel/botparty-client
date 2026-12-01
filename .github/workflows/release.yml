@@ -148,6 +148,7 @@ jobs:
       - name: Install locked release tooling
         run: |
           python3 -m venv /tmp/botparty-arm-release
+          /tmp/botparty-arm-release/bin/pip install --require-hashes --no-deps -r requirements/build-toolchain.txt
           /tmp/botparty-arm-release/bin/pip install --require-hashes -r requirements/dev.txt
           /tmp/botparty-arm-release/bin/pip install --no-deps -e .
       - name: Exercise OTA transaction and rollback natively
