@@ -11,6 +11,9 @@ mkdir -p "$fake_bin"
 cat >"$fake_bin/python3" <<'PYTHON'
 #!/usr/bin/env bash
 set -euo pipefail
+if [[ "${1:-}" == "-c" && "${BOTPARTY_TEST_OLD_PYTHON:-0}" == "1" ]]; then
+  exit 1
+fi
 if [[ "${1:-}" == "-m" && "${2:-}" == "venv" ]]; then
   target="${3:?venv target missing}"
   mkdir -p "$target/bin"
@@ -89,6 +92,13 @@ BOTPARTY_VERIFIED_WHEEL_SHA256="$(sha256sum "$release_wheel" | awk '{print $1}')
 
 installer=(bash scripts/install-botparty-client.sh --no-apt --no-streamer \
   --release-wheel "$release_wheel" --offline-wheelhouse "$wheelhouse")
+
+if BOTPARTY_TEST_OLD_PYTHON=1 "${installer[@]}" >"$test_root/python-version.log" 2>&1; then
+  echo 'installer accepted an unsupported Python version' >&2
+  exit 1
+fi
+grep -Fq 'requires Python 3.11 or newer' "$test_root/python-version.log"
+test ! -e /opt/botparty
 
 # Default production layout and hardened unit.
 "${installer[@]}"

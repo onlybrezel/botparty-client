@@ -32,7 +32,7 @@ jobs:
             verify-tag "$GITHUB_REF_NAME"
           git fetch --no-tags origin main
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
           cache: pip
@@ -115,7 +115,7 @@ jobs:
           --python /tmp/release-artifact/bin/python
           --output dist/THIRD_PARTY_NOTICES.md
       - run: sha256sum dist/* > dist/SHA256SUMS
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-dist
           path: dist/
@@ -123,17 +123,9 @@ jobs:
           retention-days: 7
 
   arm-ota:
-    name: Native OTA ${{ matrix.arch }}
+    name: Native OTA arm64
     needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            runner: ARM64
-          - arch: armv7
-            runner: ARMV7
-    runs-on: [self-hosted, Linux, "${{ matrix.runner }}"]
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     permissions:
       contents: read
@@ -141,13 +133,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-dist
           path: dist/
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
       - name: Install locked release tooling
         run: |
-          python3 -m venv /tmp/botparty-arm-release
+          python -m venv /tmp/botparty-arm-release
+          /tmp/botparty-arm-release/bin/pip install --require-hashes --no-deps -r requirements/build-toolchain.txt
           /tmp/botparty-arm-release/bin/pip install --require-hashes -r requirements/dev.txt
           /tmp/botparty-arm-release/bin/pip install --no-deps -e .
       - name: Exercise OTA transaction and rollback natively
@@ -164,11 +160,11 @@ jobs:
         run: |
           rm -rf /tmp/botparty-arm-bundle /tmp/botparty-arm-smoke
           mkdir /tmp/botparty-arm-bundle
-          BUNDLE="${{ steps.ota.outputs.bundle }}" python3 - <<'PY'
+          BUNDLE="${{ steps.ota.outputs.bundle }}" python - <<'PY'
           import os, zipfile
           zipfile.ZipFile(os.environ["BUNDLE"]).extractall("/tmp/botparty-arm-bundle")
           PY
-          python3 -m venv /tmp/botparty-arm-smoke
+          python -m venv /tmp/botparty-arm-smoke
           /tmp/botparty-arm-smoke/bin/pip install --no-index --require-hashes \
             --find-links /tmp/botparty-arm-bundle/wheelhouse \
             -r /tmp/botparty-arm-bundle/requirements.txt
@@ -180,13 +176,13 @@ jobs:
             --sdist "$(find dist -maxdepth 1 -name '*.tar.gz' -print -quit)" \
             --ota "${{ steps.ota.outputs.bundle }}" \
             --iterations 3 \
-            --output "dist/performance-${{ matrix.arch }}.json"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+            --output dist/performance-arm64.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: arm-ota-${{ matrix.arch }}
+          name: arm-ota-arm64
           path: |
             ${{ steps.ota.outputs.bundle }}
-            dist/performance-${{ matrix.arch }}.json
+            dist/performance-arm64.json
           if-no-files-found: error
 
   publish:
@@ -202,20 +198,19 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-dist
           path: dist/
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: arm-ota-*
+          name: arm-ota-arm64
           path: dist/
-          merge-multiple: true
       - name: Sign architecture-bound OTA manifests
         env:
           OTA_ED25519_PRIVATE_KEY: ${{ secrets.OTA_ED25519_PRIVATE_KEY }}
         run: |
-          for arch in amd64 arm64 armv7; do
+          for arch in amd64 arm64; do
             bundle="$(find dist -maxdepth 1 -name "botparty-robot-*-linux-${arch}.zip" -print -quit)"
             test -n "$bundle"
             python scripts/sign-ota-manifest.py \
@@ -258,7 +253,7 @@ jobs:
           trap 'rm -f "$signer_file"' EXIT
           printf '%s\n' "$RELEASE_ALLOWED_SIGNERS" > "$signer_file"
           bundle_args=()
-          for arch in amd64 arm64 armv7; do
+          for arch in amd64 arm64; do
             bundle="$(find dist -maxdepth 1 -name "botparty-robot-*-linux-${arch}.zip" -print -quit)"
             test -n "$bundle"
             url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/$(basename "$bundle")"

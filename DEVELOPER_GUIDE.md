@@ -16,7 +16,7 @@ multi-instance API behavior must be tested in their own repositories.
 
 ## Local setup
 
-Python 3.10 through 3.14 is supported. The lockfiles are generated with Python 3.12.
+Python 3.11 through 3.14 is supported. The lockfiles are generated with Python 3.12.
 
 ```bash
 python3 -m venv .venv
@@ -26,6 +26,9 @@ python3 -m venv .venv
 BOTPARTY_CLAIM_TOKEN=test-claim-token \
   .venv/bin/botparty-robot --config config.example.yaml config validate
 ```
+
+For the configuration check and CLI tests, the checked-in example must be owned by your user
+and have mode `0644` or `0600`. A checkout made with umask `0002` can leave it group-writable.
 
 Use an extra-specific lockfile when working with optional hardware or media dependencies, for
 example `requirements/vision.txt`, `requirements/hardware.txt`, or `requirements/google-tts.txt`.

@@ -347,13 +347,13 @@ def create_setup_config(
 
 def _runtime_doctor_checks() -> tuple[list[DoctorCheck], int]:
     checks: list[DoctorCheck] = []
-    supported_python = sys.version_info >= (3, 10)
+    supported_python = sys.version_info >= (3, 11)
     checks.append(
         DoctorCheck(
             "python",
             "OK" if supported_python else "ERROR",
             platform.python_version(),
-            None if supported_python else "Install Python 3.10 or newer.",
+            None if supported_python else "Install Python 3.11 or newer.",
         )
     )
     checks.append(DoctorCheck("platform", "OK", f"{platform.system()} {platform.machine()}"))

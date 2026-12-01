@@ -257,6 +257,11 @@ if [[ "$WITH_APT" == "true" ]]; then
   $SUDO apt-get install -y python3 python3-venv python3-pip ffmpeg ca-certificates
 fi
 
+if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+  echo "BotParty Robot Client requires Python 3.11 or newer" >&2
+  exit 1
+fi
+
 if ! id "$INSTALL_USER" >/dev/null 2>&1; then
   $SUDO useradd --system --home-dir "$STATE_DIR" --shell /usr/sbin/nologin "$INSTALL_USER"
 fi

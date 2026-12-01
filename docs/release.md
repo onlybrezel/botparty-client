@@ -41,9 +41,9 @@ atomic activation. A boot-attempt marker without later readiness confirmation tr
 
 OTA bundles are architecture-specific. Publish only architectures built and tested by the release matrix; an ARM bundle requires a matching ARM release runner and current HIL evidence.
 
-The current workflow builds amd64, arm64 and armv7 bundles. ARM dependencies are resolved and the
-offline install plus OTA transaction/rollback suite run on trusted native runners. The protected
-publish environment receives the only OTA signing credential and signs all three immutable
+The workflow builds Python 3.12 offline bundles for amd64 and arm64. The hosted ARM64 runner
+resolves the ARM64 dependencies and runs the offline install and OTA rollback suite natively.
+The protected publish environment receives the only OTA signing credential and signs both immutable
 bundles after their build jobs finish. The release also emits `BUILD_ID` as
 `sha256-<wheel digest>`, checksums, a release-profile SBOM, notices, provenance and per-architecture
 performance evidence. The production installer derives the identical build ID from that wheel.

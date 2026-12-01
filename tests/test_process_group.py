@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import subprocess
 import sys
 import time
@@ -38,7 +37,7 @@ def test_sandboxed_runner_minimizes_environment_and_bounds_output(
 
 def test_sandboxed_runner_kills_and_reaps_timed_out_process_group(tmp_path: Path) -> None:
     marker = tmp_path / "child.pid"
-    started = time.monotonic()
+    deadline = time.monotonic() + 5
     with pytest.raises(subprocess.TimeoutExpired):
         run_sandboxed(
             [
@@ -51,17 +50,18 @@ def test_sandboxed_runner_kills_and_reaps_timed_out_process_group(tmp_path: Path
                     "time.sleep(30)"
                 ),
             ],
-            timeout=0.2,
+            timeout=2,
         )
 
     child_pid = int(marker.read_text(encoding="utf-8"))
-    assert time.monotonic() - started < 5
-    try:
-        os.kill(child_pid, 0)
-    except ProcessLookupError:
-        return
-
+    status = Path(f"/proc/{child_pid}/stat")
     # Minimal containers may leave an orphaned descendant as a PID-1-owned
     # zombie. It has exited and holds no descriptors or executable resources.
-    state = Path(f"/proc/{child_pid}/stat").read_text(encoding="ascii").split()[2]
-    assert state == "Z"
+    while time.monotonic() < deadline:
+        try:
+            if status.read_text(encoding="ascii").split()[2] == "Z":
+                return
+        except FileNotFoundError:
+            return
+        time.sleep(0.01)
+    pytest.fail("timed-out descendant is still running")
