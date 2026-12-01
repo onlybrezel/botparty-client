@@ -4,7 +4,7 @@ Run `python -m pytest tests/test_safety.py` for deterministic software latency a
 
 | Class | Example | control-ready p95 | command p99 | E-STOP p99 | RSS steady | shutdown |
 |---|---|---:|---:|---:|---:|---:|
-| low | Pi 3 / armv7 | 20 s | 250 ms | 150 ms | 350 MiB | 8 s |
+| low | Pi 3 / arm64 | 20 s | 250 ms | 150 ms | 350 MiB | 8 s |
 | medium | Pi 4 / arm64 | 12 s | 150 ms | 100 ms | 450 MiB | 6 s |
 | reference | Pi 5 / amd64 | 8 s | 100 ms | 75 ms | 550 MiB | 5 s |
 

@@ -16,7 +16,7 @@ multi-instance API behavior must be tested in their own repositories.
 
 ## Local setup
 
-Python 3.10 through 3.14 is supported. The lockfiles are generated with Python 3.12.
+Python 3.11 through 3.14 is supported. The lockfiles are generated with Python 3.12.
 
 ```bash
 python3 -m venv .venv

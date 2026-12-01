@@ -2,8 +2,8 @@
 
 ## Supported host
 
-- Linux on amd64, arm64 or armv7
-- Python 3.10 or newer
+- Linux on amd64 or arm64
+- Python 3.12 for the published offline bundles, Python 3.11–3.14 for local development
 - systemd for the production service profile
 
 Install only the extras required by the configured profile. The default core supports `hardware:none`, FFmpeg video and disabled TTS. Hashed installer profiles are `vision`, `hardware`, `gpio`, `serial`, `mqtt`, `usb`, `telemetry`, `polly` and `google-tts`. `hardware` combines GPIO, serial, MQTT and USB when a device needs several buses.

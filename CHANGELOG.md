@@ -36,6 +36,8 @@ This project follows Semantic Versioning and Keep a Changelog structure.
 
 ### Removed
 
+- Python 3.10 support and ARMv7 release bundles. New offline bundles target Python 3.12 on amd64
+  and arm64.
 - The `espeak_loop` alias and the unconditional diagnostics-on-HTTP-400 compatibility retry.
 - The unused `livekit-api` dependency and its otherwise unused protocol/JWT packages.
 - The obsolete source-tree start wrapper; installed services continue to use the transactional
