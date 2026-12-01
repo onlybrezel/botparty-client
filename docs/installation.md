@@ -8,6 +8,22 @@
 
 Install only the extras required by the configured profile. The default core supports `hardware:none`, FFmpeg video and disabled TTS. Hashed installer profiles are `vision`, `hardware`, `gpio`, `serial`, `mqtt`, `usb`, `telemetry`, `polly` and `google-tts`. `hardware` combines GPIO, serial, MQTT and USB when a device needs several buses.
 
+## Raspberry Pi
+
+Use a 64-bit OS on a Raspberry Pi 3, 4 or 5. Check that `uname -m` reports `aarch64` and
+`getconf LONG_BIT` reports `64`. The new release bundles require both a 64-bit kernel
+and 64-bit userspace.
+
+- **Automatic production install:** Ubuntu Server 24.04 LTS (ARM64) provides Python 3.12
+  as `python3` and can use the ARM64 bundle. [Raspberry Pi images](https://ubuntu.com/hardware/docs/boards/how-to/ubuntu_supported/raspberry-pi/)
+- **Raspberry Pi OS (64-bit):** Use the [local virtual environment setup](#local-development)
+  with the distribution's Python. Bookworm provides Python 3.11 and Trixie provides Python 3.13.
+  The published offline installer requires Python 3.12 as `python3`.
+  [Raspberry Pi OS images](https://www.raspberrypi.com/software/operating-systems/)
+
+New releases offer no 32-bit ARM bundle. Check the [hardware adapter documentation](hardware/index.md)
+for board-specific support and release evidence.
+
 ## Automatic production install
 
 Download the version-bound installer and verify its GitHub build attestation before running it.
