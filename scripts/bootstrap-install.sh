@@ -95,6 +95,12 @@ if ! command -v python3 >/dev/null 2>&1; then
   "${SUDO[@]}" apt-get install -y python3
 fi
 
+if [[ "$EMBEDDED_REF" != "$UNSET_REF_MARKER" ]] && \
+  ! python3 -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))'; then
+  echo "This offline release requires Python 3.12 as python3" >&2
+  exit 1
+fi
+
 "${SUDO[@]}" mkdir -p "$(dirname "$SOURCE_DIR")"
 if [[ -e "$SOURCE_DIR" ]]; then
   if [[ ! -d "$SOURCE_DIR/.git" ]]; then
