@@ -27,6 +27,9 @@ BOTPARTY_CLAIM_TOKEN=test-claim-token \
   .venv/bin/botparty-robot --config config.example.yaml config validate
 ```
 
+For the configuration check and CLI tests, the checked-in example must be owned by your user
+and have mode `0644` or `0600`. A checkout made with umask `0002` can leave it group-writable.
+
 Use an extra-specific lockfile when working with optional hardware or media dependencies, for
 example `requirements/vision.txt`, `requirements/hardware.txt`, or `requirements/google-tts.txt`.
 Do not install an unlocked extra in release verification.
