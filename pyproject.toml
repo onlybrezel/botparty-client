@@ -67,7 +67,7 @@ dev = [
     "pip-audit>=2.10.0",
     "pip-tools>=7.5.2",
     "cyclonedx-bom>=7.2.1",
-    "rpds-py<2026",
+    "rpds-py<2027",
     "types-PyYAML>=6.0.12.20250915",
 ]
 
