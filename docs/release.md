@@ -47,6 +47,10 @@ The protected publish environment receives the only OTA signing credential and s
 bundles after their build jobs finish. The release also emits `BUILD_ID` as
 `sha256-<wheel digest>`, checksums, a release-profile SBOM, notices, provenance and per-architecture
 performance evidence. The production installer derives the identical build ID from that wheel.
+Keep Raspberry Pi in the ARM64 release checks. When changing the Python version or wheelhouse,
+verify the [documented Raspberry Pi installation paths](installation.md#raspberry-pi) against the
+affected OS versions.
+
 Weekly supply-chain jobs audit every official hashed extras lock and publish per-profile
 SBOM/license evidence; an unresolved result blocks promotion of that profile.
 
