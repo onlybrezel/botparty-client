@@ -25,7 +25,6 @@ dependencies = [
 # Vision / OpenCV-based video profiles
 vision = [
     "opencv-python-headless>=4.10.0",
-    "Pillow>=13.0.0",
 ]
 opencv-video = ["botparty-robot[vision]"]
 direct-video = []

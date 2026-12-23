@@ -16,19 +16,31 @@ class VideoProfile(BaseVideoProfile):
 
     def transform_rgba(self, frame_rgba: Any, frame_width: int, frame_height: int) -> Any:
         try:
-            import numpy as np
-            from PIL import Image, ImageDraw
+            import cv2
         except ImportError:
             return frame_rgba
 
-        image = Image.fromarray(frame_rgba, mode="RGBA")
-        draw = ImageDraw.Draw(image)
+        image = frame_rgba.copy()
+        cv2.rectangle(image, (12, 12), (340, 84), (0, 0, 0, 150), cv2.FILLED)
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        draw.rectangle((12, 12, 340, 84), fill=(0, 0, 0, 150))
-        draw.text((24, 20), f"BotParty HUD  {now}", fill=(255, 255, 255, 255))
-        draw.text(
-            (24, 44),
-            f"{self.config.hardware.type}  {frame_width}x{frame_height}",
-            fill=(150, 220, 255, 255),
+        cv2.putText(
+            image,
+            f"BotParty HUD  {now}",
+            (24, 33),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.48,
+            (255, 255, 255, 255),
+            1,
+            cv2.LINE_AA,
         )
-        return np.array(image)
+        cv2.putText(
+            image,
+            f"{self.config.hardware.type}  {frame_width}x{frame_height}",
+            (24, 59),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.48,
+            (150, 220, 255, 255),
+            1,
+            cv2.LINE_AA,
+        )
+        return image

@@ -449,3 +449,41 @@ def test_process_shutdown_escalates_and_stderr_is_drained(monkeypatch) -> None:
         await manager._drain_stderr(_LineReader([b"one\n", b"\xff\n", b""]))
 
     asyncio.run(scenario())
+
+
+def test_ffmpeg_passes_device_path_to_process(monkeypatch) -> None:
+    from botparty_robot.video.ffmpeg import VideoProfile
+
+    async def spawn(*args, **kwargs):
+        assert args[args.index("-i") + 1] == "/dev/video2"
+        assert all(isinstance(arg, str) for arg in args)
+        return process
+
+    process = object()
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    assert asyncio.run(VideoProfile(_config()).spawn_ffmpeg_process()) is process
+
+
+def test_hud_draws_on_copy_and_handles_missing_opencv(monkeypatch) -> None:
+    import numpy as np
+
+    from botparty_robot.video.ffmpeg_hud import VideoProfile
+
+    profile = VideoProfile(_config())
+    frame = np.zeros((120, 160, 4), dtype=np.uint8)
+    monkeypatch.setitem(sys.modules, "cv2", None)
+    assert profile.transform_rgba(frame, 160, 120) is frame
+
+    labels = []
+    drawing = SimpleNamespace(
+        rectangle=lambda image, *_: image.fill(1),
+        putText=lambda image, text, *_: labels.append(text),
+        FILLED=-1,
+        FONT_HERSHEY_SIMPLEX=0,
+        LINE_AA=16,
+    )
+    monkeypatch.setitem(sys.modules, "cv2", drawing)
+    result = profile.transform_rgba(frame, 160, 120)
+    assert result.any() and not frame.any()
+    assert labels[0].startswith("BotParty HUD  ")
+    assert labels[1] == "none  160x120"

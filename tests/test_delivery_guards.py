@@ -355,7 +355,12 @@ def test_document_checker_rejects_missing_anchor_and_external_404(tmp_path) -> N
     assert error == "external HTTP 404"
 
 
-def test_operator_help_and_doctor_support_german_without_changing_json_contract() -> None:
+def test_operator_help_and_doctor_support_german_without_changing_json_contract(
+    tmp_path: Path,
+) -> None:
+    config = tmp_path / "config.yaml"
+    config.write_bytes((ROOT / "config.example.yaml").read_bytes())
+    config.chmod(0o600)
     environment = dict(os.environ)
     environment["BOTPARTY_CLAIM_TOKEN"] = "locale-test-placeholder"
     help_result = subprocess.run(
@@ -378,7 +383,7 @@ def test_operator_help_and_doctor_support_german_without_changing_json_contract(
                 "--locale",
                 locale,
                 "--config",
-                "config.example.yaml",
+                str(config),
                 "doctor",
                 "--json",
             ],

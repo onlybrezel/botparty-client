@@ -155,7 +155,7 @@ class VideoProfile(BaseVideoProfile):
             "-use_wallclock_as_timestamps",
             "1",
             "-i",
-            self.camera.device,
+            str(self.camera.device),
             # fps filter caps output to the configured rate inside ffmpeg so Python
             # never receives more frames than it will publish (avoids decoding waste).
             "-vf",
