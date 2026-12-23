@@ -50,7 +50,6 @@ jobs:
       - run: python scripts/check-hil-reports.py --release-profile release-profile.json
       - run: sudo apt-get update && sudo apt-get install -y shellcheck=0.9.0-1
       - run: shellcheck scripts/*.sh tests/installer/*.sh
-      - run: bash -n scripts/*.sh tests/installer/*.sh
       - run: BOTPARTY_CLAIM_TOKEN=test-claim-token botparty-robot --config config.example.yaml config validate
 
   test:
@@ -116,13 +115,11 @@ jobs:
           python scripts/check-performance-budgets.py
           --wheel "$(find dist -maxdepth 1 -name '*.whl' -print -quit)"
           --sdist "$(find dist -maxdepth 1 -name '*.tar.gz' -print -quit)"
+          --environment /tmp/wheel-smoke
           --output dist/performance-ci.json
       - run: python -c "import zipfile; p=next(__import__('pathlib').Path('dist').glob('*.whl')); assert any(n.endswith('.dist-info/licenses/LICENSE') for n in zipfile.ZipFile(p).namelist())"
       - name: Installed-wheel smoke test
         run: |
-          python -m venv /tmp/wheel-smoke
-          /tmp/wheel-smoke/bin/pip install --require-hashes -r requirements/production.txt
-          /tmp/wheel-smoke/bin/pip install --no-deps dist/*.whl
           /tmp/wheel-smoke/bin/botparty-robot --help
           /tmp/wheel-smoke/bin/botparty-robot --version
           /tmp/wheel-smoke/bin/python -m botparty_robot --help

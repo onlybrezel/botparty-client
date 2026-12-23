@@ -119,7 +119,10 @@ Run the smallest relevant tests after each edit, then the complete gate before h
 .venv/bin/ruff format .
 .venv/bin/ruff check .
 .venv/bin/mypy
-.venv/bin/pytest -q
+COVERAGE_FILE=/tmp/botparty.coverage \
+  .venv/bin/pytest -q --cov=botparty_robot --cov-branch \
+  --cov-report=json:/tmp/botparty-coverage.json
+.venv/bin/python scripts/check-coverage.py /tmp/botparty-coverage.json
 .venv/bin/python scripts/check-secrets.py
 .venv/bin/python scripts/check-doc-links.py
 .venv/bin/python scripts/check-repository-layout.py
@@ -128,18 +131,11 @@ Run the smallest relevant tests after each edit, then the complete gate before h
 .venv/bin/python scripts/check-legacy-deadline.py
 .venv/bin/python scripts/check-hil-reports.py --release-profile release-profile.json
 shellcheck scripts/*.sh tests/installer/*.sh
-bash -n scripts/*.sh tests/installer/*.sh
 git diff --check
 ```
 
-Coverage is a separate gate. Put generated reports outside the checkout for local runs:
-
-```bash
-COVERAGE_FILE=/tmp/botparty.coverage \
-  .venv/bin/pytest -q --cov=botparty_robot --cov-branch \
-  --cov-report=json:/tmp/botparty-coverage.json
-.venv/bin/python scripts/check-coverage.py /tmp/botparty-coverage.json
-```
+The coverage run is the full test run; a separate `pytest -q` is not needed. Keep generated reports
+outside the checkout.
 
 Build and smoke-test the distribution:
 

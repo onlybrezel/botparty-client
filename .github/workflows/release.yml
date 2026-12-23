@@ -96,12 +96,10 @@ jobs:
             --wheel "$(find dist -maxdepth 1 -name '*.whl' -print -quit)" \
             --sdist "$(find dist -maxdepth 1 -name '*.tar.gz' -print -quit)" \
             --ota "${{ steps.ota.outputs.bundle }}" \
+            --environment /tmp/release-artifact \
             --output dist/performance-release.json
-      - name: Install immutable release artifact
+      - name: Verify installed release artifact
         run: |
-          python -m venv /tmp/release-artifact
-          /tmp/release-artifact/bin/pip install --require-hashes -r requirements/production.txt
-          /tmp/release-artifact/bin/pip install --no-deps dist/*.whl
           BOTPARTY_BUILD_ID="$(cat dist/BUILD_ID)" \
             /tmp/release-artifact/bin/botparty-robot --version
       - name: Generate release-profile SBOM

@@ -22,7 +22,8 @@ validates all committed reports. Adapter metadata is available as JSON from
 CI additionally runs `scripts/check-performance-budgets.py`. It installs the exact wheel and
 hashed production lock in a clean virtual environment before measuring CLI startup. Reports bind
 the wheel SHA-256, Python version, architecture and host; `--wheelhouse` makes dependency setup
-strictly offline. Versioned ceilings are 2 MiB for the
+strictly offline, and `--environment` keeps the measured environment for the smoke test and SBOM.
+Versioned ceilings are 2 MiB for the
 wheel, 3 MiB for the sdist, 120 MiB for the offline OTA bundle, 40 production dependencies, 2.5 s
 for cold `--help`/`--version`, and 3 s for cold example-config validation on the hosted amd64
 runner. The JSON report preserves raw samples and p95. These host-independent packaging gates do

@@ -4,6 +4,7 @@ import logging
 import time
 from collections import deque
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -106,6 +107,34 @@ def test_tts_sender_rate_state_stays_bounded_under_identity_flood(monkeypatch, t
 
     assert len(profile._recent_messages) <= 1024
     assert len(profile._recent_messages["rate-limit-overflow"]) <= 2
+
+
+def test_tts_sender_rate_state_drops_expired_senders(monkeypatch, tmp_path) -> None:
+    clock = SimpleNamespace(now=0.0)
+    budget = SimpleNamespace(available=True)
+    monkeypatch.setattr("botparty_robot.tts.base.set_alsa_volume", lambda *_args: None)
+    monkeypatch.setattr(_TTS, "_consume_daily_budget", lambda *_args: budget.available)
+    profile = _TTS(_tts_config(tmp_path, rate_limit_count=1))
+    monkeypatch.setattr("botparty_robot.tts.base.time.monotonic", lambda: clock.now)
+
+    def speak(sender: str, at: float) -> bool:
+        clock.now = at
+        return profile.should_speak("x", {"sender": sender})
+
+    assert speak("first", 0)
+    assert speak("second", 10)
+    # A rejected retry must neither extend nor reorder the sender's window.
+    assert not speak("first", 20)
+    assert profile.last_rejection_code == "tts_rate_limited"
+    assert speak("third", 61)
+    assert list(profile._recent_messages) == ["second", "third"]
+    assert speak("first", 62)
+    assert not speak("second", 70)
+
+    budget.available = False
+    assert not speak("fourth", 71)
+    assert profile.last_rejection_code == "tts_budget_exhausted"
+    assert list(profile._recent_messages) == ["third", "first"]
 
 
 def test_cloud_secret_files_must_be_private_regular_files(

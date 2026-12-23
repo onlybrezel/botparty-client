@@ -44,7 +44,6 @@ class BaseTTSProfile:
         self.daily_character_budget = config.tts.daily_character_budget
         self.operation_timeout_sec = config.tts.operation_timeout_sec
         self._recent_messages: OrderedDict[str, deque[float]] = OrderedDict()
-        self._sender_cleanup_counter = 0
         self._budget_day = time.strftime("%Y-%m-%d", time.gmtime())
         self._daily_characters = 0
         self._budget_state_path = resolve_state_directory(config.state) / "tts-budget.json"
@@ -107,24 +106,10 @@ class BaseTTSProfile:
         )
         if len(identity) > 128:
             identity = "sha256:" + hashlib.sha256(identity.encode()).hexdigest()
-        self._sender_cleanup_counter += 1
-        if self._sender_cleanup_counter >= 64 or len(self._recent_messages) >= 1024:
-            self._sender_cleanup_counter = 0
-            for existing_identity, timestamps in tuple(self._recent_messages.items()):
-                while timestamps and now - timestamps[0] > self.rate_limit_window_sec:
-                    timestamps.popleft()
-                if not timestamps:
-                    self._recent_messages.pop(existing_identity, None)
-        recent = self._recent_messages.get(identity)
-        if recent is None:
-            if len(self._recent_messages) >= 1023:
-                identity = "rate-limit-overflow"
-                recent = self._recent_messages.get(identity)
-            if recent is None:
-                recent = deque()
-                self._recent_messages[identity] = recent
-        else:
-            self._recent_messages.move_to_end(identity)
+        self._drop_expired_senders(now)
+        if identity not in self._recent_messages and len(self._recent_messages) >= 1023:
+            identity = "rate-limit-overflow"
+        recent = self._recent_messages.get(identity, deque())
         while recent and now - recent[0] > self.rate_limit_window_sec:
             recent.popleft()
         if len(recent) >= self.rate_limit_count:
@@ -138,8 +123,18 @@ class BaseTTSProfile:
             return False
 
         recent.append(now)
+        self._recent_messages[identity] = recent
+        self._recent_messages.move_to_end(identity)
 
         return True
+
+    def _drop_expired_senders(self, now: float) -> None:
+        # Senders are ordered by their last accepted message, so expired ones come first.
+        while self._recent_messages:
+            timestamps = next(iter(self._recent_messages.values()))
+            if now - timestamps[-1] <= self.rate_limit_window_sec:
+                return
+            self._recent_messages.popitem(last=False)
 
     def _consume_daily_budget(self, character_count: int) -> bool:
         if self.daily_character_budget == 0:

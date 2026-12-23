@@ -59,9 +59,16 @@ def main() -> int:
     parser.add_argument("--iterations", type=int, default=5)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--wheelhouse", type=Path)
+    parser.add_argument(
+        "--environment",
+        type=Path,
+        help="create the measured environment here and keep it for later checks",
+    )
     args = parser.parse_args()
     if not 3 <= args.iterations <= 20:
         parser.error("--iterations must be between 3 and 20")
+    if args.environment is not None and args.environment.exists():
+        parser.error("--environment must not exist yet")
 
     metrics: dict[str, float | int] = {
         "wheel_bytes": args.wheel.stat().st_size,
@@ -73,7 +80,7 @@ def main() -> int:
 
     samples: dict[str, list[float]] = {}
     with tempfile.TemporaryDirectory(prefix="botparty-performance-") as temporary_name:
-        environment_path = Path(temporary_name) / "venv"
+        environment_path = (args.environment or Path(temporary_name) / "venv").absolute()
         subprocess.run(
             [sys.executable, "-m", "venv", str(environment_path)], check=True, timeout=60
         )
