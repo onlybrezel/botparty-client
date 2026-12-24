@@ -1,88 +1,51 @@
-"""Simple GPIO L298N-style motor driver adapter."""
+"""L298N motor driver (and others with two direction pins per motor side)."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from ..config import RobotConfig
-from .base import BaseHardware
-from .gpio import import_gpio, set_low, setup_output_pins
+from .base import BaseHardware, HardwareError
+from .common import canonical_command
+
+# (IN1, IN2) of the left side, (IN3, IN4) of the right side
+DIRECTIONS = {
+    "forward": ((1, 0), (1, 0)),
+    "backward": ((0, 1), (0, 1)),
+    "left": ((0, 1), (1, 0)),
+    "right": ((1, 0), (0, 1)),
+}
 
 
 class HardwareAdapter(BaseHardware):
-    supported_commands = ("forward", "backward", "left", "right", "stop")
-    motion_commands = supported_commands[:-1]
     profile_name = "l298n"
-    description = "GPIO pulse adapter for L298N-style direction pins"
-
-    def __init__(self, config: RobotConfig) -> None:
-        super().__init__(config)
-        self.gpio: Any = import_gpio()
-        self.forward_pins = tuple(self.option_pins("forward_pins"))
-        self.backward_pins = tuple(self.option_pins("backward_pins"))
-        self.left_pins = tuple(self.option_pins("left_pins"))
-        self.right_pins = tuple(self.option_pins("right_pins"))
-        self.drive_seconds = self.option_float("drive_seconds", 0.35)
-        self.turn_seconds = self.option_float("turn_seconds", 0.2)
+    gpio: Any = None
 
     def setup(self) -> None:
-        if self.gpio is None:
-            return
-        pins = [
-            *self.forward_pins,
-            *self.backward_pins,
-            *self.left_pins,
-            *self.right_pins,
-        ]
-        if pins:
-            setup_output_pins(self.gpio, pins)
+        try:
+            import RPi.GPIO as GPIO
+        except (ImportError, RuntimeError):
+            raise HardwareError(
+                "The GPIO library is missing. Run: sudo apt install python3-rpi-lgpio"
+            ) from None
+        self.pins = [*self.options["left"], *self.options["right"]]
+        GPIO.setwarnings(False)
+        GPIO.setmode(GPIO.BCM)
+        GPIO.setup(self.pins, GPIO.OUT, initial=GPIO.LOW)
+        self.gpio = GPIO
 
     def on_command(self, command: str, value: Any = None) -> None:
-        if self.gpio is None:
-            self.log.info("command=%s value=%s", command, value)
-            return
-
-        if self.matches(command, "stop"):
+        name = canonical_command(command)
+        if name == "stop":
             self.emergency_stop()
             return
-
-        pins: tuple[int, ...] = ()
-        duration = 0.0
-        if self.matches(command, "forward"):
-            pins, duration = self.forward_pins, self.drive_seconds
-        elif self.matches(command, "backward"):
-            pins, duration = self.backward_pins, self.drive_seconds
-        elif self.matches(command, "left"):
-            pins, duration = self.left_pins, self.turn_seconds
-        elif self.matches(command, "right"):
-            pins, duration = self.right_pins, self.turn_seconds
-        if not pins:
-            self.log.debug("ignoring unsupported command=%s", command)
-            return
-
-        for pin in pins:
-
-            def write_high(selected_pin: int = pin) -> None:
-                self.gpio.output(selected_pin, self.gpio.HIGH)
-
-            self.guarded_write(write_high)
-        self.interruptible_sleep(duration)
-        set_low(self.gpio, pins)
+        left, right = DIRECTIONS[name]
+        states = list(zip(self.pins, (*left, *right), strict=True))
+        # Low pins first, so that a side never has both pins high.
+        for pin, state in sorted(states, key=lambda item: item[1]):
+            self.gpio.output(pin, state)
 
     def emergency_stop(self) -> None:
-        if self.gpio is None:
-            self.log.warning("emergency_stop without GPIO backend")
-            return
-        set_low(
-            self.gpio,
-            [
-                *self.forward_pins,
-                *self.backward_pins,
-                *self.left_pins,
-                *self.right_pins,
-            ],
-        )
+        self.gpio.output(self.pins, 0)
 
-    def _close_resources(self) -> None:
-        if self.gpio is not None:
-            self.gpio.cleanup()
+    def release(self) -> None:
+        self.gpio.cleanup(self.pins)
