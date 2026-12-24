@@ -11,7 +11,7 @@ import aiohttp
 
 from . import settings
 from .config import RobotConfig
-from .protocol import MAX_CLAIM_RESPONSE_BYTES, ClaimResponse, parse_json
+from .protocol import MAX_CLAIM_RESPONSE_BYTES, ClaimResponse, StreamPolicy, parse_json
 
 TOKEN_REJECTED_MESSAGE = (
     "BotParty rejected the token. "
@@ -24,9 +24,8 @@ class AuthResult:
     token: str
     robot_id: str
     livekit_url: str
-    publish_tokens: dict[str, str]
     robot_auth_token: str
-    target_bitrate_kbps: int | None
+    stream: StreamPolicy | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,15 +49,11 @@ class ClientAuthenticator:
         self._config = config
         self._session = session
 
-    async def claim(
-        self, *, publish_camera_ids: list[str] | None = None
-    ) -> AuthResult | AuthFailure:
+    async def claim(self) -> AuthResult | AuthFailure:
         body: dict[str, object] = {
             "claimToken": settings.claim_token(self._config),
             "deviceKey": settings.device_key(self._config),
         }
-        if publish_camera_ids:
-            body["publishCameraIds"] = publish_camera_ids
         try:
             async with self._session().post(
                 f"{settings.server_url(self._config)}/api/v1/robots/claim",
@@ -91,7 +86,6 @@ class ClientAuthenticator:
             token=claim.token,
             robot_id=claim.robot_id,
             livekit_url=livekit_url,
-            publish_tokens=claim.publish_tokens,
             robot_auth_token=claim.robot_auth_token,
-            target_bitrate_kbps=claim.stream.target_bitrate_kbps if claim.stream else None,
+            stream=claim.stream,
         )

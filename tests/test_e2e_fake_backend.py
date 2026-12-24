@@ -7,12 +7,11 @@ import contextlib
 import logging
 import socket
 from collections.abc import AsyncIterator
-from types import SimpleNamespace
 from typing import Any
 
 import aiohttp
 import pytest
-from fake_backend import FakeBackend, FakeMedia, FakeRoom, actions_message, command_message
+from fake_backend import FakeBackend, FakeMedia, actions_message, command_message
 from fakes import FakeHardware, FakeSpeech, make_config, until
 
 import botparty_robot.client as client_module
@@ -28,8 +27,7 @@ def fake_parts(monkeypatch) -> None:
     monkeypatch.setenv("BOTPARTY_HEALTH_PORT", "0")
     monkeypatch.setattr(control_module, "create_hardware", FakeHardware)
     monkeypatch.setattr(control_module, "create_tts_profile", FakeSpeech)
-    monkeypatch.setattr(client_module, "ClientMediaComponent", FakeMedia)
-    monkeypatch.setattr(client_module.rtc, "Room", FakeRoom)
+    monkeypatch.setattr(client_module, "Media", FakeMedia)
     monkeypatch.setattr(gateway_module.random, "uniform", lambda *_range: 0.0)
 
 
@@ -160,14 +158,12 @@ def test_server_restart_uses_the_announced_pause() -> None:
                 }
             )
             assert server.ws is not None
+            closed = asyncio.get_running_loop().time()
             await server.ws.close(code=1012, message=b"Server restarting")
             await until(lambda: server.connections == 2)
-            await until(lambda: "reconnected deploy" in client.media.events)  # type: ignore
-            assert client.media.events[-3:] == [  # type: ignore[attr-defined]
-                "shutdown deploy 1.0",
-                "disconnected",
-                "reconnected deploy",
-            ]
+            assert asyncio.get_running_loop().time() - closed >= 0.95
+            # The video has its own connection and keeps running.
+            assert client.media.connected is True
 
     asyncio.run(scenario())
 
@@ -243,53 +239,37 @@ def test_reports_over_http_while_the_control_connection_is_down() -> None:
             assert await client._claim()
             client.control.on_emergency_stop()
             await ServerApi(client).report()
-            assert [path for path, _ in server.http[:3]] == [
+            # The emergency stop sends its own telemetry, which may arrive in between.
+            assert [path for path, _ in server.http if path != "telemetry"][:2] == [
                 "heartbeat",
                 "actions/poll",
-                "telemetry",
             ]
-            assert server.http[2][1]["emergencyStopped"] is True
-            assert None not in server.http[2][1].values()
+            telemetry = next(body for path, body in server.http if path == "telemetry")
+            assert telemetry["emergencyStopped"] is True
+            assert None not in telemetry.values()
             await until(lambda: not client.control.safety.emergency)
             await client.shutdown()
 
     asyncio.run(scenario())
 
 
-def test_a_missing_camera_is_tried_again_without_end(monkeypatch) -> None:
+def test_video_follows_the_server_and_ends_with_a_withdrawn_token() -> None:
     async def scenario() -> None:
-        client = BotPartyClient(make_config())
-        client._livekit_connected = True
+        async with FakeBackend() as server, running_client(server) as client:
+            events = client.media.events  # type: ignore[attr-defined]
+            await until(lambda: server.telemetry().get("livekitConnected"))
+            assert events == [(None, ""), "run"]
 
-        async def unplugged() -> None:
-            raise RuntimeError("camera not found")
+            stream = {"targetBitrateKbps": 500, "activeCameraId": "Rear", "cameras": []}
+            await server.send(actions_message(stream=stream))
+            await until(lambda: events[-1] == (500, "rear"))
 
-        runtime = SimpleNamespace(
-            camera_id="front",
-            manager=SimpleNamespace(frame_count=0, audio_task=None),
-            last_frame_count=0,
-            last_frame_at_monotonic=0.0,
-            started_at_monotonic=0.0,
-            restart_count=0,
-            state="starting",
-            last_error=None,
-            include_audio=False,
-            video_profile=SimpleNamespace(capture_mode=lambda: "sdk"),
-            task=asyncio.create_task(unplugged()),
-        )
-        await asyncio.wait({runtime.task})
-        clock = 0.0
-        monkeypatch.setattr(client_module, "time", SimpleNamespace(monotonic=lambda: clock))
-        for _ in range(200):
-            clock += 30.0
-            await client._supervise_camera(runtime)  # type: ignore[arg-type]
-            if client.media.events[-1:] == ["restart"]:  # type: ignore[attr-defined]
-                client.media.events.append("restarted")  # type: ignore[attr-defined]
-                runtime.started_at_monotonic = clock
-        assert client.media.events.count("restart") == runtime.restart_count  # type: ignore
-        assert runtime.restart_count >= 90
-        assert runtime.last_error == "camera not found"
-        await client.shutdown()
+            server.claim_status = 401
+            server.valid_login = "another-login"
+            assert server.ws is not None
+            await server.ws.close(code=1006)
+            await until(lambda: events[-1] == "end")
+            assert client.media.connected is False
 
     asyncio.run(scenario())
 

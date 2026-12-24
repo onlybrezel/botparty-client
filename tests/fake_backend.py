@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from types import SimpleNamespace
 from typing import Any
 
 from aiohttp import web
@@ -99,7 +98,6 @@ class FakeBackend:
                 "robotId": ROBOT_ID,
                 "token": "livekit-token",
                 "robotAuthToken": self.valid_login,
-                "publishTokens": {},
                 "livekitUrl": "ws://127.0.0.1:7880",
                 "ingress": None,
                 "stream": {"targetBitrateKbps": None, "activeCameraId": None, "cameras": []},
@@ -174,67 +172,30 @@ class FakeBackend:
         return reports[-1] if reports else {}
 
 
-class FakeRoom:
-    """Stands in for the LiveKit room."""
-
-    def __init__(self) -> None:
-        self.on_disconnected: Any = None
-        self.local_participant = SimpleNamespace()
-
-    def on(self, _event: str) -> Any:
-        def register(callback: Any) -> Any:
-            self.on_disconnected = callback
-            return callback
-
-        return register
-
-    async def connect(self, _url: str, _token: str) -> None:
-        await asyncio.sleep(0)
-
-    async def disconnect(self) -> None:
-        self.on_disconnected()
-
-
 class FakeMedia:
-    """Stands in for client_media: a robot without a camera."""
+    """Stands in for client_media.Media."""
 
-    def __init__(self, _host: Any) -> None:
-        self.events: list[str] = []
+    frames = 0
 
-    def _build_initial_camera_runtime_state(self) -> tuple[list[Any], str]:
-        return [], "front"
+    def __init__(self, cameras: Any, microphone: str) -> None:
+        self.events: list[Any] = []
+        self.connected = False
 
-    def _validate_media_mode(self) -> None:
-        pass
+    def set_policy(self, bitrate: int | None, active_camera: str | None) -> None:
+        self.events.append((bitrate, active_camera))
 
-    def _parse_target_bitrate_kbps(self, value: Any) -> Any:
-        return value
-
-    def _effective_target_bitrate_kbps(self) -> int:
-        return 1200
-
-    def _uses_direct_livekit_publisher(self) -> bool:
-        return False
-
-    def _total_camera_frames(self) -> int:
-        return 0
-
-    async def _start_all_cameras(self) -> None:
-        self.events.append("start")
-
-    async def _stop_media_tasks(self) -> None:
-        self.events.append("stop")
-
-    async def _restart_camera_pipeline(self, _reason: str, _camera: str | None = None) -> None:
+    def restart(self) -> None:
         self.events.append("restart")
 
-    async def _handle_gateway_reconnected(self, reason: str, _scope: str) -> None:
-        self.events.append(f"reconnected {reason}")
+    def status(self) -> list[dict[str, Any]]:
+        return []
 
-    async def _handle_gateway_disconnected(self, _scope: str) -> None:
-        self.events.append("disconnected")
-
-    async def _handle_gateway_shutdown(
-        self, reason: str, _message: str, retry_after_sec: float, _scope: str
-    ) -> None:
-        self.events.append(f"shutdown {reason} {retry_after_sec}")
+    async def run(self, url: str, token: str) -> None:
+        assert (url, token) == ("ws://127.0.0.1:7880", "livekit-token")
+        self.events.append("run")
+        self.connected = True
+        try:
+            await asyncio.Event().wait()
+        finally:
+            self.connected = False
+            self.events.append("end")

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "botparty-robot"
-version = "0.2.1"
-description = "BotParty Robot Client – connect your robot to the world"
+dynamic = ["version"]
+description = "Connects your robot to botparty.live"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -53,8 +53,11 @@ botparty-robot = "botparty_robot.__main__:main"
 where = ["."]
 include = ["botparty_robot*"]
 
+[tool.setuptools.dynamic]
+version = { attr = "botparty_robot.__version__" }
+
 [tool.setuptools.data-files]
-"share/botparty" = ["config.example.yaml", "scripts/botparty-robot.service"]
+"share/botparty" = ["examples/robot.py", "scripts/botparty-robot.service"]
 
 [tool.ruff]
 target-version = "py310"

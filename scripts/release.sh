@@ -1,10 +1,22 @@
 #!/bin/sh
-# Build the files of one release into dist/. Usage: scripts/release.sh
+# Builds the three files of a release in dist/. Usage: scripts/release.sh
 set -eu
-v=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
+cd "$(dirname "$0")/.."
+python=python3
+if [ -x .venv/bin/python ]; then python=.venv/bin/python; fi
 rm -rf dist build
-python3 -m build -q --wheel
-cp requirements.txt streamer/botparty-streamer-* dist/
-sums=$(cd dist && sha256sum -- *)
-V=$v S=$sums python3 -c 'import os,sys; print(sys.stdin.read().replace("@VERSION@",os.environ["V"]).replace("@SUMS@",os.environ["S"]),end="")' <scripts/install.sh >dist/install.sh
-echo "dist/ ready: gh release create v$v dist/* --generate-notes"
+"$python" -m build -q --wheel
+cp requirements.txt dist/
+VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' botparty_robot/__init__.py) \
+  SUMS=$(cd dist && sha256sum -- *) \
+  "$python" - <<'PYTHON'
+import os
+from pathlib import Path
+
+script = Path("scripts/install.sh").read_text(encoding="utf-8")
+for name in ("VERSION", "SUMS"):
+    script = script.replace(f"@{name}@", os.environ[name])
+Path("dist/install.sh").write_text(script, encoding="utf-8")
+PYTHON
+rm -rf build
+ls -l dist

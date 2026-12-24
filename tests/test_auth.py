@@ -19,7 +19,6 @@ CLAIM = {
     "robotId": "0b8f7a56-6f0c-4c0e-9d53-6f6c40b1a111",
     "token": "livekit-secret",
     "robotAuthToken": "robot-auth-secret",
-    "publishTokens": {},
     "livekitUrl": "wss://botparty.live/rtc",
     "ingress": None,
     "stream": {
@@ -59,7 +58,7 @@ class Session:
 
 def claim(session: Session, **server: Any) -> AuthResult | AuthFailure:
     authenticator = ClientAuthenticator(make_config(**server), lambda: session)  # type: ignore
-    return asyncio.run(authenticator.claim(publish_camera_ids=["front"]))
+    return asyncio.run(authenticator.claim())
 
 
 def test_reads_the_real_claim_answer() -> None:
@@ -68,13 +67,13 @@ def test_reads_the_real_claim_answer() -> None:
     assert isinstance(result, AuthResult)
     assert result.robot_id == CLAIM["robotId"]
     assert result.livekit_url == "wss://botparty.live"
-    assert result.target_bitrate_kbps is None
+    assert result.stream is not None
+    assert (result.stream.target_bitrate_kbps, result.stream.active_camera_id) == (None, "front")
     assert session.sent == {
         "url": "https://botparty.live/api/v1/robots/claim",
         "json": {
             "claimToken": "claim-token-for-tests",
             "deviceKey": "d" * 64,
-            "publishCameraIds": ["front"],
         },
     }
 
