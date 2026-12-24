@@ -24,7 +24,8 @@ def make_config(url: str = "https://botparty.live", **server: Any) -> Any:
             }
         ),
         hardware=SimpleNamespace(type="none", options={}),
-        camera=SimpleNamespace(width=640, height=360, fps=25, bitrate=1200),
+        cameras=[],
+        microphone="off",
         safety=SimpleNamespace(max_run_time_ms=1_000),
     )
 

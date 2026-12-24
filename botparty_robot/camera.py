@@ -12,7 +12,7 @@ import shutil
 import struct
 import subprocess
 import time
-from collections.abc import AsyncIterator, Collection
+from collections.abc import AsyncGenerator, AsyncIterator, Collection
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -216,7 +216,7 @@ class CameraStream:
         commands.append(ffmpeg)
         return commands
 
-    async def frames(self, bitrate: int) -> AsyncIterator[tuple[bytes, bool]]:
+    async def frames(self, bitrate: int) -> AsyncGenerator[tuple[bytes, bool]]:
         """Yield (H.264 frame, is keyframe), starting with a keyframe."""
         self._stopping = False
         input_format, self.encoder = await asyncio.to_thread(self._choose)
@@ -249,7 +249,7 @@ class CameraStream:
 
     async def _usable_frames(
         self, frames: AsyncIterator[bytes], bitrate: int
-    ) -> AsyncIterator[tuple[bytes, bool]]:
+    ) -> AsyncGenerator[tuple[bytes, bool]]:
         headers = b""
         started = last_keyframe = time.monotonic()
         received = 0
@@ -294,7 +294,7 @@ async def _collect_errors(stream: asyncio.StreamReader, lines: list[str]) -> Non
         lines[:] = text.splitlines(keepends=True)
 
 
-async def read_avi(stream: asyncio.StreamReader) -> AsyncIterator[bytes]:
+async def read_avi(stream: asyncio.StreamReader) -> AsyncGenerator[bytes]:
     """Split ffmpeg's endless AVI into its frames."""
     try:
         await stream.readuntil(b"movi")

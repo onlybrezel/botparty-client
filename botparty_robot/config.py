@@ -172,7 +172,7 @@ def _camera_device(value: Any) -> str:
     if isinstance(value, int) and value >= 0:
         return f"/dev/video{value}"
     text = str(value).strip()
-    if text.lower() in {"auto", "pi", "off", "none"}:
+    if text.lower() in {"auto", "pi", "off", "none", "test"}:
         return text.lower().replace("none", "off")
     if not text.startswith("/dev/"):
         raise ValueError("must be auto, pi, off or a path like /dev/video0")

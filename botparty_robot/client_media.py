@@ -267,7 +267,9 @@ class Media:
             if self._problem is not None:
                 logger.info("The video server is reachable again")
                 self._problem = None
-            sources = [*self._cameras, *([self._microphone] if self._microphone else [])]
+            sources: list[_Camera | _Microphone] = [*self._cameras]
+            if self._microphone is not None:
+                sources.append(self._microphone)
             workers = [asyncio.create_task(_keep_running(source, room)) for source in sources]
             await ended.wait()
             if reasons[0] == rtc.DisconnectReason.DUPLICATE_IDENTITY:

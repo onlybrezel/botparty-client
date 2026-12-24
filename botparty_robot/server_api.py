@@ -103,9 +103,9 @@ class ServerApi:
             "temperatureC": _measure(_temperature_c),
             "uptimeSec": _measure(_uptime_sec),
             "controlConnected": client._gateway.connected,
-            "livekitConnected": client._livekit_connected,
+            "livekitConnected": client.media.connected,
             "commandsReceived": client.control.commands_received,
-            "cameraFrames": client._total_camera_frames(),
+            "cameraFrames": client.media.frames,
             "emergencyStopped": client.control.safety.emergency,
         }
         return {key: value for key, value in values.items() if value is not None}

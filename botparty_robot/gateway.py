@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import random
 import time
@@ -58,7 +57,6 @@ class GatewayConnection:
         on_actions: Callable[[dict[str, Any]], None],
         on_connected: Callable[[str], Awaitable[None]],
         on_disconnected: Callable[[], Awaitable[None]],
-        on_shutdown: Callable[[str, str, float], Awaitable[None]],
         refresh_login: Callable[[], Awaitable[float | None]],
     ) -> None:
         self._url = url
@@ -70,7 +68,6 @@ class GatewayConnection:
         self._on_actions = on_actions
         self._on_connected = on_connected
         self._on_disconnected = on_disconnected
-        self._on_shutdown = on_shutdown
         self._refresh_login = refresh_login
         self._ws: aiohttp.ClientWebSocketResponse[bool] | None = None
         self._connected = False
@@ -202,8 +199,6 @@ class GatewayConnection:
         self._shutdown_reason = str(data.get("reason") or "restart")
         message = _message(data, "The server restarts.")
         logger.info("%s", message)
-        with contextlib.suppress(Exception):
-            await self._on_shutdown(self._shutdown_reason, message, self._retry_after_sec)
 
 
 def _read_event(raw: str) -> tuple[str, dict[str, Any]]:
