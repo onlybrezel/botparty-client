@@ -314,3 +314,20 @@ def test_ffmpeg_understands_the_filter_for_late_pictures(tmp_path: Path) -> None
     frames = split_avi(bytearray(result.stdout))
     assert len(frames) == 25
     assert [index for index, data in enumerate(frames) if 5 in inspect_h264(data)[0]] == [0]
+
+
+@pytest.mark.parametrize(
+    ("card", "name"),
+    [
+        ("HP 325 FHD Webcam: HP 325 FHD W", "HP 325 FHD Webcam"),
+        ("UVC Camera (046d:081d)", "UVC Camera (046d:081d)"),
+        ("Arducam: Left", "Arducam: Left"),
+    ],
+)
+def test_camera_names(card: str, name: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    def answer(_descriptor: int, _request: int, buffer: bytearray) -> None:
+        buffer[:48] = b"uvcvideo".ljust(16, b"\0") + card.encode().ljust(32, b"\0")
+        struct.pack_into("II", buffer, 84, 0x84A00001, 0x04200001)
+
+    monkeypatch.setattr(camera_module.fcntl, "ioctl", answer)
+    assert camera_module._camera_name("/dev/null") == name
