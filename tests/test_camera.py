@@ -1,8 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import itertools
 import os
+import shutil
 import struct
+import subprocess
+import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,7 +16,15 @@ from typing import Any
 import pytest
 
 import botparty_robot.camera as camera_module
-from botparty_robot.camera import CameraError, CameraStream, explain, find_camera, inspect_h264
+from botparty_robot.camera import (
+    CameraError,
+    CameraStream,
+    PtsSplitter,
+    explain,
+    find_camera,
+    inspect_h264,
+    split_avi,
+)
 
 SPS, PPS = b"\0\0\0\1\x67sps", b"\0\0\0\1\x68pps"
 KEY, DELTA = b"\0\0\0\1\x65key", b"\0\0\0\1\x41delta"
@@ -177,12 +190,116 @@ def test_a_silent_camera_is_reported_and_its_process_ends(
             time.sleep(0.02)
 
 
-def test_the_pi_camera_is_piped_into_ffmpeg(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_old_pi_encodes_in_the_camera_program_and_a_pi_5_in_ffmpeg(
+    fake_ffmpeg: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_ffmpeg("exit 1")
     monkeypatch.setattr(camera_module.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(camera_module, "_has_pi_encoder", lambda: True)
     stream = CameraStream(settings(device="pi"))
-    stream.device = "pi"
+    assert stream._choose() == ("", "rpicam")
+    [camera] = stream._commands("", "rpicam", 800)
+    assert camera[0] == "/usr/bin/rpicam-vid" and "--inline" in camera
+    assert camera[camera.index("--bitrate") + 1] == "800kbps"
+    assert camera[camera.index("--intra") + 1] == "25"  # one keyframe per second
+
+    monkeypatch.setattr(camera_module, "_has_pi_encoder", lambda: False)
+    assert stream._choose() == ("", "libx264")
     camera, ffmpeg = stream._commands("", "libx264", 800)
-    assert camera[0] == "/usr/bin/rpicam-vid"
+    assert camera[camera.index("--codec") + 1] == "yuv420"
     assert ffmpeg[ffmpeg.index("-i") + 1] == "pipe:0"
     assert ffmpeg[ffmpeg.index("-b:v") + 1] == "800k"
-    assert ffmpeg[ffmpeg.index("-g") + 1] == "25"  # one keyframe per second
+    assert ffmpeg[ffmpeg.index("-g") + 1] == "25"
+
+
+def test_rpicam_frames_end_at_the_time_line_without_waiting_for_the_next_frame() -> None:
+    split = PtsSplitter(30)
+    buffer = bytearray(SPS + PPS + KEY[:4])
+    assert split(buffer) == []
+    buffer += KEY[4:] + b"# timecode format v2\n0.000\n"
+    assert split(buffer) == [SPS + PPS + KEY]
+    # Pictures that end in digits, one after the other and together.
+    pictures = [DELTA + tail for tail in (b"7", b"12", b"\n", b"3.5", b"", b"1", b"99")]
+    for number, picture in enumerate(pictures[:4], 1):
+        buffer += picture + b"%.3f\n" % (number * 100 / 3)
+        assert split(buffer) == [picture]
+    for number, picture in enumerate(pictures[4:], 300):
+        buffer += picture + b"%.3f\n" % (number * 100 / 3)
+    buffer += DELTA
+    assert split(buffer) == pictures[4:]
+    assert buffer == DELTA
+
+
+def numbered(count: int) -> list[bytes]:
+    """25 pictures per second with one keyframe per second."""
+    return [
+        SPS + PPS + KEY + b"%d" % number if number % 25 == 0 else DELTA + b"%d" % number
+        for number in range(count)
+    ]
+
+
+def read_live(tmp_path: Path, fake_ffmpeg: Any, hold: Any) -> list[tuple[int, float, bool]]:
+    """Play numbered pictures in real time. Returns (number, age in seconds, is keyframe)."""
+    for number, picture in enumerate(numbered(100)):
+        (tmp_path / f"{number}.avi").write_bytes(avi(picture)[0 if number == 0 else 40 :])
+    player = (
+        "import os,sys,time\nstart=time.monotonic()\n"
+        f"open('{tmp_path}/start','w').write(str(start))\n"
+        "for n in range(100):\n"
+        " time.sleep(max(0,start+n/25-time.monotonic()))\n"
+        f" os.write(1,open('{tmp_path}/%d.avi'%n,'rb').read())\n"
+    )
+    (tmp_path / "player.py").write_text(player, encoding="utf-8")
+    fake_ffmpeg(f"exec {sys.executable} {tmp_path}/player.py")
+    seen: list[tuple[int, float, bool]] = []
+
+    async def run() -> None:
+        with contextlib.suppress(CameraError):
+            async for data, keyframe in CameraStream(settings()).frames(1200):
+                number = int(data.rpartition(b"key" if keyframe else b"delta")[2])
+                began = float((tmp_path / "start").read_text())
+                seen.append((number, time.monotonic() - began - number / 25, keyframe))
+                await hold(number)
+
+    asyncio.run(run())
+    return seen
+
+
+def test_after_a_stall_only_new_pictures_are_shown(fake_ffmpeg: Any, tmp_path: Path) -> None:
+    async def hold(number: int) -> None:
+        if number == 10:
+            time.sleep(1.2)  # nothing else in the program runs either
+
+    seen = read_live(tmp_path, fake_ffmpeg, hold)
+    numbers = [number for number, _age, _key in seen]
+    assert numbers[:11] == list(range(11))
+    number, _age, keyframe = seen[11]
+    assert keyframe and number == 50  # held up until 40, so the last keyframe, 25, is too old
+    assert numbers[11:] == list(range(50, 100))
+    assert max(age for _number, age, _key in seen) < 0.3
+
+
+def test_a_slow_reader_does_not_fall_behind(fake_ffmpeg: Any, tmp_path: Path) -> None:
+    async def hold(_number: int) -> None:
+        await asyncio.sleep(0.06)  # takes 1.5 pictures of time
+
+    seen = read_live(tmp_path, fake_ffmpeg, hold)
+    assert max(age for _number, age, _key in seen) < 0.7
+    for before, after in itertools.pairwise(seen):
+        assert after[2] or after[0] == before[0] + 1  # never a gap without a keyframe
+        assert after[0] - before[0] <= 25
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+def test_ffmpeg_understands_the_filter_for_late_pictures(tmp_path: Path) -> None:
+    stream = CameraStream(settings(width=320, height=240))
+    stream.device = "/dev/video0"
+    [command] = stream._commands("", "libx264", 300)
+    start = command.index("-analyzeduration")
+    end = command.index("/dev/video0") + 1
+    command[start:end] = ["-f", "lavfi", "-t", "1", "-i", "testsrc2=size=640x360:rate=25"]
+    result = subprocess.run(command, capture_output=True, timeout=20, check=False)
+    assert result.stderr == b""
+    frames = split_avi(bytearray(result.stdout))
+    assert len(frames) == 25
+    assert [index for index, data in enumerate(frames) if 5 in inspect_h264(data)[0]] == [0]

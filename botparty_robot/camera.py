@@ -11,7 +11,7 @@ import re
 import shutil
 import struct
 import time
-from collections.abc import AsyncGenerator, AsyncIterator, Collection
+from collections.abc import AsyncGenerator, Collection
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -24,6 +24,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger("botparty.camera")
 
 NO_PICTURE_SECONDS = 10.0
+OUTPUT_BUFFER_BYTES = 1 << 20  # several seconds, so that the encoder never waits for us
+MAX_WAITING_SECONDS = 0.2  # older pictures are skipped
 MAX_KEYFRAME_GAP_SECONDS = 3.0
 # Camera chips and codecs of the board. ffmpeg cannot read a picture from them.
 _NOT_A_CAMERA = ("bcm2835", "unicam", "rp1", "pisp", "rpi-hevc", "rpivid", "hantro", "rkvdec")
@@ -116,6 +118,15 @@ def _camera_formats(device: str) -> dict[str, str]:
     return dict(lines)
 
 
+def _has_pi_encoder() -> bool:
+    """True on a Pi 4 and older. The Pi 5 has no H.264 hardware."""
+    for path in Path("/sys/class/video4linux").glob("*/name"):
+        with contextlib.suppress(OSError):
+            if path.read_text(encoding="utf-8").strip() == "bcm2835-codec-encode":
+                return True
+    return False
+
+
 def _encoder_works(encoder: str, size: str, fps: int) -> bool:
     """Encode a few pictures: many boards list an encoder that they do not have."""
     if encoder not in _working_encoders:
@@ -148,6 +159,9 @@ class CameraStream:
             raise CameraError("ffmpeg is not installed. Run: sudo apt install ffmpeg")
         self.device = find_camera(self.settings.device, self._taken)
         wanted = self.settings.encoder
+        if self.device == "pi" and wanted in {"auto", "copy"}:
+            fits = self.settings.width <= 1920 and self.settings.height <= 1088
+            return "", "rpicam" if fits and _has_pi_encoder() else "libx264"
         input_format = {"MJPG": "mjpeg", "YUYV": "yuyv422", "H264": "h264"}.get(
             self.settings.fourcc or "", ""
         )
@@ -176,9 +190,14 @@ class CameraStream:
             tool = shutil.which("rpicam-vid") or shutil.which("libcamera-vid")
             if tool is None:
                 raise CameraError("rpicam-vid is not installed. Run: sudo apt install rpicam-apps")
-            pi = [tool, "--verbose=0", "-t", "0", "--nopreview", "--codec", "yuv420"]
-            pi += ["--width", width, "--height", height, "--framerate", fps, "--flush", "-o", "-"]
-            commands.append(pi)
+            pi = [tool, "--verbose=0", "-t", "0", "--nopreview", "--flush", "-o", "-"]
+            pi += ["--width", width, "--height", height, "--framerate", fps]
+            if encoder == "rpicam":
+                pi += ["--codec", "h264", "--profile", "baseline", "--level", "4", "--inline"]
+                pi += ["--intra", fps, "--bitrate", f"{bitrate}kbps", "--save-pts", "/dev/stdout"]
+                return [pi]
+            # rpicam-vid could run libx264 itself, but holds frames back when writing to a pipe.
+            commands.append([*pi, "--codec", "yuv420"])
             ffmpeg += ["-f", "rawvideo", "-pixel_format", "yuv420p", "-video_size", self.size]
             ffmpeg += ["-framerate", fps, "-i", "pipe:0"]
         else:
@@ -191,13 +210,25 @@ class CameraStream:
         if encoder == "copy":
             ffmpeg += ["-c:v", "copy", "-bsf:v", f"setts=ts=N/({fps}*TB)"]
         else:
+            filters = []
+            if self.device not in {"pi", "test"}:
+                # An encoder that is too slow would stay a second behind the camera: of pictures
+                # older than 0.3 s only every fourth is encoded.
+                ffmpeg.insert(1, "-copyts")
+                age = f"RTCTIME/1000000-{time.time() - time.monotonic():.3f}-T"
+                filters.append(f"setpts='if(between({age},0.3,5)*mod(N,4),0/0,PTS)'")
+                filters.append("select='not(isnan(pts))'")
             fit = f"scale={width}:{height}:force_original_aspect_ratio=decrease:flags=fast_bilinear"
-            pad = f"pad={width}:{height}:-1:-1,setpts=N/({fps}*TB),format=yuv420p"
-            ffmpeg += ["-vf", f"{fit},{pad}", "-c:v", encoder]
+            if self.device != "pi":
+                filters += [fit, f"pad={width}:{height}:-1:-1"]
+            filters += [f"setpts=N/({fps}*TB)", "format=yuv420p"]
+            ffmpeg += ["-vf", ",".join(filters), "-c:v", encoder]
             if encoder == "libx264":
                 ffmpeg += ["-preset", "ultrafast", "-tune", "zerolatency"]
             rate = f"{bitrate}k"
-            ffmpeg += ["-b:v", rate, "-maxrate", rate, "-bufsize", rate, "-g", fps, "-bf", "0"]
+            # A quarter second of buffer keeps keyframes small enough to arrive without a hitch.
+            ffmpeg += ["-b:v", rate, "-maxrate", rate, "-bufsize", f"{bitrate // 4}k"]
+            ffmpeg += ["-g", fps, "-bf", "0"]
         # AVI stores the length before each frame, so a frame is passed on as soon as it is ready.
         ffmpeg += ["-flush_packets", "1", "-f", "avi", "pipe:1"]
         commands.append(ffmpeg)
@@ -210,7 +241,7 @@ class CameraStream:
         if self._stopping:
             return
         commands = self._commands(input_format, self.encoder, bitrate)
-        process = await spawn_pipeline(commands)
+        process = await spawn_pipeline(commands, OUTPUT_BUFFER_BYTES)
         self._process = process
         assert process.stdout is not None and process.stderr is not None
         errors: list[str] = []
@@ -218,7 +249,7 @@ class CameraStream:
         failure = ""
         count = 0
         try:
-            async for frame in self._usable_frames(read_avi(process.stdout), bitrate):
+            async for frame in self._usable_frames(process.stdout, bitrate):
                 count += 1
                 yield frame
         except TimeoutError:
@@ -235,28 +266,35 @@ class CameraStream:
         raise CameraError(failure or explain(self.device, errors))
 
     async def _usable_frames(
-        self, frames: AsyncIterator[bytes], bitrate: int
+        self, stream: asyncio.StreamReader, bitrate: int
     ) -> AsyncGenerator[tuple[bytes, bool]]:
+        split = PtsSplitter(self.settings.fps) if self.encoder == "rpicam" else split_avi
+        most_waiting = max(2, round(MAX_WAITING_SECONDS * self.settings.fps))
         headers = b""
         started = last_keyframe = time.monotonic()
         received = 0
-        while True:
-            try:
-                async with asyncio.timeout(NO_PICTURE_SECONDS):
-                    data = await anext(frames)
-            except StopAsyncIteration:
-                return
-            kinds, picture_start = inspect_h264(data)
-            keyframe = 5 in kinds
-            now = time.monotonic()
-            if 7 in kinds:
-                headers = data[:picture_start]
-            elif keyframe:
-                data = headers + data  # viewers who join later need these too
-            if keyframe and headers:
-                last_keyframe = now
-            received += len(data)
+        need_keyframe = True
+        buffer = bytearray()
+        while chunk := await _read(stream, NO_PICTURE_SECONDS):
+            buffer += chunk
+            waiting = split(buffer)
+            while len(waiting) > most_waiting and (chunk := await _read(stream, 0.01, b"")):
+                buffer += chunk  # we were held up: first see how much there is
+                waiting += split(buffer)
+            frames = []
+            for data in waiting:
+                kinds, picture_start = inspect_h264(data)
+                if 7 in kinds:
+                    headers = data[:picture_start]
+                elif 5 in kinds:
+                    data = headers + data  # viewers who join later need these too
+                if 5 in kinds:
+                    last_keyframe = time.monotonic()
+                if headers:
+                    frames.append((data, 5 in kinds))
+                received += len(data)
             if self.encoder == "copy" and self.settings.encoder == "auto":
+                now = time.monotonic()
                 seconds = now - started
                 too_much = seconds > 5 and received * 8 / 1000 / seconds > bitrate * 1.5
                 if too_much or now - last_keyframe > MAX_KEYFRAME_GAP_SECONDS:
@@ -264,8 +302,15 @@ class CameraStream:
                     self._encode_always = True
                     self.stop()
                     return
-            if headers and (keyframe or last_keyframe != started):
-                yield data, keyframe
+            if len(waiting) > most_waiting:
+                frames = _after_last_keyframe(frames)
+                need_keyframe = True
+                if len(frames) > most_waiting:
+                    frames = []  # still too old, the next keyframe comes within a second
+            for data, keyframe in frames:
+                if keyframe or not need_keyframe:
+                    need_keyframe = False
+                    yield data, keyframe
 
     def stop(self) -> None:
         """End ``frames()`` without an error."""
@@ -281,18 +326,80 @@ async def _collect_errors(stream: asyncio.StreamReader, lines: list[str]) -> Non
         lines[:] = text.splitlines(keepends=True)
 
 
-async def read_avi(stream: asyncio.StreamReader) -> AsyncGenerator[bytes]:
-    """Split ffmpeg's endless AVI into its frames."""
+async def _read(
+    stream: asyncio.StreamReader, seconds: float, otherwise: bytes | None = None
+) -> bytes:
+    """Everything that has arrived. After ``seconds`` give ``otherwise`` or raise TimeoutError."""
     try:
-        await stream.readuntil(b"movi")
-        while True:
-            header = await stream.readexactly(8)
-            size = int.from_bytes(header[4:], "little")
-            data = await stream.readexactly(size + size % 2)
-            if header[:4] == b"00dc" and size:
-                yield data[:size]
-    except asyncio.IncompleteReadError:
-        return
+        async with asyncio.timeout(seconds):
+            return await stream.read(OUTPUT_BUFFER_BYTES)
+    except TimeoutError:
+        if otherwise is None:
+            raise
+        return otherwise
+
+
+def _after_last_keyframe(frames: list[tuple[bytes, bool]]) -> list[tuple[bytes, bool]]:
+    keyframes = [index for index, (_data, keyframe) in enumerate(frames) if keyframe]
+    return frames[keyframes[-1] :] if keyframes else []
+
+
+def split_avi(buffer: bytearray) -> list[bytes]:
+    """Take the complete frames out of ffmpeg's endless AVI."""
+    frames = []
+    position = 0
+    if buffer.startswith(b"RIFF"):
+        position = buffer.find(b"movi") + 4
+        if position < 4:
+            return []
+    while len(buffer) >= position + 8:
+        size = int.from_bytes(buffer[position + 4 : position + 8], "little")
+        end = position + 8 + size + size % 2
+        if len(buffer) < end:
+            break
+        if size and buffer.startswith(b"00dc", position):
+            frames.append(bytes(buffer[position + 8 : position + 8 + size]))
+        position = end
+    del buffer[:position]
+    return frames
+
+
+class PtsSplitter:
+    """Take the complete frames out of rpicam-vid's output.
+
+    With ``--save-pts /dev/stdout`` a line like ``4033.333`` (milliseconds) follows each frame
+    at once, so the end of a frame is known without waiting for the next one.
+    """
+
+    _FIRST = b"# timecode format v2\n"
+    _END = re.compile(rb"\.\d{3}\n(?=\x00\x00\x00?\x01|\Z)")
+
+    def __init__(self, fps: int) -> None:
+        self._half_a_frame = 500 / fps
+        self._last = -1000.0
+
+    def __call__(self, buffer: bytearray) -> list[bytes]:
+        frames = []
+        position = 0
+        for match in self._END.finditer(buffer):
+            # The last bytes of the picture can look like digits. Time tells them apart.
+            start = match.start()
+            while start > position and buffer[start - 1 : start].isdigit():
+                start -= 1
+                milliseconds = float(buffer[start : match.end()])
+                if milliseconds >= self._last + self._half_a_frame:
+                    break
+            else:
+                continue  # part of the picture
+            self._last = milliseconds
+            end = match.end()
+            if buffer.endswith(self._FIRST, position, start):
+                start -= len(self._FIRST)
+            if start > position:
+                frames.append(bytes(buffer[position:start]))
+            position = end
+        del buffer[:position]
+        return frames
 
 
 def inspect_h264(data: bytes) -> tuple[set[int], int]:

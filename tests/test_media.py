@@ -22,9 +22,13 @@ def camera(name: str = "front", **changes: Any) -> Any:
 
 class FakeTrack:
     delivers = True
+    stuck = False
+    packets = 0
 
     async def get_stats(self) -> list[Any]:
-        rtp = SimpleNamespace(sent=SimpleNamespace(packets_sent=5))
+        if not self.stuck:
+            FakeTrack.packets += 5
+        rtp = SimpleNamespace(sent=SimpleNamespace(packets_sent=self.packets))
         entry = SimpleNamespace(HasField=lambda name: name == "outbound_rtp", outbound_rtp=rtp)
         return [entry] if self.delivers else []
 
@@ -114,6 +118,7 @@ def fakes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(FakeStream, "errors", {})
     monkeypatch.setattr(FakeStream, "bitrates", [])
     monkeypatch.setattr(FakeTrack, "delivers", True)
+    monkeypatch.setattr(FakeTrack, "stuck", False)
 
 
 @contextlib.asynccontextmanager
@@ -226,3 +231,20 @@ def test_run_returns_when_the_connection_ends_and_waits_without_cameras() -> Non
             await asyncio.wait_for(Media([]).run("wss://video", "token"), 0.05)
 
     asyncio.run(scenario())
+
+
+def test_a_stuck_connection_is_given_up(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(media_module, "STUCK_TIMEOUT_SECONDS", 0.5)
+
+    async def scenario() -> None:
+        media = Media([camera()])
+        task = asyncio.create_task(media.run("wss://video", "token"))
+        await asyncio.sleep(2.2)
+        assert states(media) == {"front": "live"} and not task.done()
+        monkeypatch.setattr(FakeTrack, "stuck", True)
+        await asyncio.wait_for(task, 4)
+
+    asyncio.run(scenario())
+    assert "The video connection was lost. Connecting again." in caplog.text
