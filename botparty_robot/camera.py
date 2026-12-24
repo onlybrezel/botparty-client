@@ -75,8 +75,10 @@ def _camera_name(device: str) -> str | None:
     both_ways = flags & 0xC000  # a codec, not a camera
     if not captures or both_ways or driver.decode(errors="replace").startswith(_NOT_A_CAMERA):
         return None
-    # Webcams repeat their name: "HD Webcam C270: HD Webcam C270"
-    name = card.decode("utf-8", errors="replace").split(":")[0].strip()
+    # Webcams repeat their name, often cut off: "HD Webcam C270: HD Webcam C2"
+    name, _, rest = card.decode("utf-8", errors="replace").strip().partition(": ")
+    if not name.startswith(rest):
+        name = f"{name}: {rest}"
     return name or Path(device).name
 
 
