@@ -127,6 +127,14 @@ def _has_pi_encoder() -> bool:
     return False
 
 
+def _is_pi_4() -> bool:
+    try:
+        model = Path("/proc/device-tree/model").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return re.search(r"Raspberry Pi (Compute Module )?4", model) is not None
+
+
 def _encoder_works(encoder: str, size: str, fps: int) -> bool:
     """Encode a few pictures: many boards list an encoder that they do not have."""
     if encoder not in _working_encoders:
@@ -175,6 +183,11 @@ class CameraStream:
             return input_format, "copy"
         if wanted != "auto":
             return input_format, wanted
+        # ffmpeg keeps five pictures inside the Pi's encoder, that is 0.17 s. A Pi 4 is fast enough
+        # to encode 720p itself without this delay.
+        small = self.settings.width * self.settings.height <= 1280 * 720
+        if small and _is_pi_4():
+            return input_format, "libx264"
         hardware = _encoder_works("h264_v4l2m2m", self.size, self.settings.fps)
         return input_format, "h264_v4l2m2m" if hardware else "libx264"
 
@@ -221,7 +234,8 @@ class CameraStream:
             fit = f"scale={width}:{height}:force_original_aspect_ratio=decrease:flags=fast_bilinear"
             if self.device != "pi":
                 filters += [fit, f"pad={width}:{height}:-1:-1"]
-            filters += [f"setpts=N/({fps}*TB)", "format=yuv420p"]
+            # One tick per picture. The encoder takes the frame rate from it to spend the bitrate.
+            filters += [f"settb=1/{fps}", "setpts=N", "format=yuv420p"]
             ffmpeg += ["-vf", ",".join(filters), "-c:v", encoder]
             if encoder == "libx264":
                 ffmpeg += ["-preset", "ultrafast", "-tune", "zerolatency"]

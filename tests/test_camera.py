@@ -160,6 +160,17 @@ def test_encoder_choice(fake_ffmpeg: Any, monkeypatch: pytest.MonkeyPatch, tmp_p
     assert choose(fourcc="YUYV") == ("yuyv422", "libx264")
     monkeypatch.setitem(camera_module._working_encoders, "h264_v4l2m2m", True)
     assert choose(fourcc="MJPG") == ("mjpeg", "h264_v4l2m2m")
+    monkeypatch.setattr(camera_module, "_is_pi_4", lambda: True)
+    assert choose(fourcc="MJPG") == ("mjpeg", "libx264")
+    assert choose(fourcc="MJPG", width=1920, height=1080) == ("mjpeg", "h264_v4l2m2m")
+
+
+def test_the_encoder_knows_the_frame_rate() -> None:
+    stream = CameraStream(settings())
+    stream.device = "/dev/video0"
+    [command] = stream._commands("mjpeg", "libx264", 1200)
+    # Without the time base libx264 spends almost no bits and the picture turns to mush.
+    assert f"settb=1/{stream.settings.fps},setpts=N," in command[command.index("-vf") + 1]
 
 
 def test_camera_h264_without_regular_keyframes_is_encoded_instead(
