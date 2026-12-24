@@ -107,9 +107,12 @@ install_version() {
   python3 -m venv --system-site-packages "$dir"
   # --ignore-installed: never rely on a system package that a later apt upgrade could change.
   pip="$dir/bin/pip --disable-pip-version-check --no-cache-dir -q install --ignore-installed"
+  # pip also complains about system packages that have nothing to do with BotParty.
   { $pip --only-binary :all: --require-hashes -r "$work/requirements.txt" &&
-    $pip --no-index --no-deps "$work/$wheel"; } </dev/null ||
+    $pip --no-index --no-deps "$work/$wheel"; } </dev/null >"$work/pip.log" 2>&1 || {
+    tail -n 15 "$work/pip.log" >&2
     die "The installation failed. The robot was not changed. Try again in a few minutes."
+  }
   touch "$dir/.complete"
   if ! works "$dir"; then
     "$dir/bin/python" -c 'import botparty_robot.client' 2>&1 | tail -n 1 >&2
