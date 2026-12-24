@@ -202,7 +202,8 @@ class Wizard:
                 current = "motor_hat"
         kind = kinds[self.choose("Motors:", names, kinds.index(current))]
         if kind != self.config.hardware.type:
-            usual = parse_config({"hardware": {"type": kind, **L298N_PINS}})
+            pins = L298N_PINS if kind == "l298n" else {}
+            usual = parse_config({"hardware": {"type": kind, **pins}})
             self.config.hardware = HardwareConfig(kind, dict(usual.hardware.options))
         options = self.config.hardware.options
         if kind == "none":
