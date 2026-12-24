@@ -37,6 +37,7 @@ logging.getLogger("livekit").setLevel(logging.CRITICAL)
 MAX_WAIT_SECONDS = 30.0
 PUBLISH_TIMEOUT_SECONDS = 15.0
 DELIVERY_TIMEOUT_SECONDS = 12.0
+STUCK_TIMEOUT_SECONDS = 5.0
 OLD_SERVER = "The video server refused the video. It must be LiveKit v1.14 or newer."
 BLOCKED = "The video does not get through to the server. A firewall may be blocking it."
 
@@ -65,11 +66,12 @@ class _Camera:
         self._source: rtc.EncodedVideoSource | None = None
         self._track: rtc.LocalVideoTrack | None = None
         self._sid: str | None = None
-        self._opened_at = 0.0
         self._delivered = False
         self._next_check = 0.0
         self._last_timestamp = 0
-        self._need_keyframe = False
+        self._packets = 0
+        self._progress_at = 0.0
+        self.connection_stuck = asyncio.Event()
 
     def restart(self) -> None:
         self.wake.set()
@@ -96,9 +98,8 @@ class _Camera:
                 if self._source is None:
                     await self._open(room)
                 self._send(data, keyframe)
-                if not self._delivered:
-                    await self._check_delivery()
-                elif self.state != "live":
+                await self._check_delivery()
+                if self._delivered and self.state != "live":
                     self._set_live()
 
     async def _open(self, room: rtc.Room) -> None:
@@ -118,23 +119,31 @@ class _Camera:
             logger.debug("Publishing failed: %s", redact_text(str(exc)))
             raise _Refused(OLD_SERVER) from None
         self._source, self._track = source, track
-        self._opened_at = self._next_check = time.monotonic()
+        self._progress_at = self._next_check = time.monotonic()
         self._delivered = False
+        self._packets = 0
 
     async def _check_delivery(self) -> None:
-        """An old server accepts the track and then silently drops the video."""
+        """See whether packets leave.
+
+        An old server accepts the track and then silently drops the video, and after a longer
+        outage the library can stay stuck although the network is back.
+        """
         now = time.monotonic()
         if now < self._next_check or self._track is None:
             return
-        self._next_check = now + 0.5
+        self._next_check = now + (1.0 if self._delivered else 0.5)
         stats: list[Any] = []
         with contextlib.suppress(Exception):  # no statistics count as not delivered
             stats = await asyncio.wait_for(self._track.get_stats(), 2)
         outgoing = [item.outbound_rtp for item in stats if item.HasField("outbound_rtp")]
-        if any(item.sent.packets_sent for item in outgoing):
+        packets = sum(item.sent.packets_sent for item in outgoing)
+        if packets != self._packets or (self._delivered and not outgoing):
+            self._packets, self._progress_at = packets, now
             self._delivered = True
-            self._set_live()
-        elif now - self._opened_at > DELIVERY_TIMEOUT_SECONDS:
+        elif self._delivered and now - self._progress_at > STUCK_TIMEOUT_SECONDS:
+            self.connection_stuck.set()
+        elif not self._delivered and now - self._progress_at > DELIVERY_TIMEOUT_SECONDS:
             raise _Refused(BLOCKED if outgoing else OLD_SERVER)
 
     def _set_live(self) -> None:
@@ -147,11 +156,9 @@ class _Camera:
 
     def _send(self, data: bytes, keyframe: bool) -> None:
         assert self._source is not None
-        if self._need_keyframe and not keyframe:
-            return
         self._last_timestamp = max(self._last_timestamp + 1, time.monotonic_ns() // 1000)
         kind = rtc.EncodedFrameType
-        accepted = self._source.capture_frame(
+        self._source.capture_frame(
             rtc.EncodedVideoFrame(
                 data=data,
                 width=self.settings.width,
@@ -161,8 +168,7 @@ class _Camera:
                 timestamp_us=self._last_timestamp,
             )
         )
-        self._need_keyframe = not accepted  # later pictures build on the lost one
-        self.frames += accepted and self._delivered
+        self.frames += self._delivered
 
     async def close(self, room: rtc.Room) -> None:
         """Take the track away, so viewers do not look at a frozen picture."""
@@ -253,6 +259,8 @@ class Media:
         room = rtc.Room()
         ended = asyncio.Event()
         reasons: list[Any] = []
+        for camera in self._cameras:
+            camera.connection_stuck = ended
 
         @room.on("disconnected")
         def on_disconnected(reason: Any = None) -> None:
@@ -276,7 +284,7 @@ class Media:
                 sources.append(self._microphone)
             workers = [asyncio.create_task(_keep_running(source, room)) for source in sources]
             await ended.wait()
-            if reasons[0] == rtc.DisconnectReason.DUPLICATE_IDENTITY:
+            if reasons[:1] == [rtc.DisconnectReason.DUPLICATE_IDENTITY]:
                 self._report("This robot is running twice. The other one took over the video.")
             else:
                 self._report("The video connection was lost. Connecting again.")

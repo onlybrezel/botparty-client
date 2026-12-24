@@ -371,7 +371,8 @@ class PtsSplitter:
     at once, so the end of a frame is known without waiting for the next one.
     """
 
-    _LINE = re.compile(rb"(# timecode format v2\n)?(\d+)(\.\d{3})\n(?=\x00\x00\x00?\x01|\Z)")
+    _FIRST = b"# timecode format v2\n"
+    _END = re.compile(rb"\.\d{3}\n(?=\x00\x00\x00?\x01|\Z)")
 
     def __init__(self, fps: int) -> None:
         self._half_a_frame = 500 / fps
@@ -380,26 +381,23 @@ class PtsSplitter:
     def __call__(self, buffer: bytearray) -> list[bytes]:
         frames = []
         position = 0
-        for line in self._LINE.finditer(buffer):
-            end = line.start()
-            if line[1] is None:
-                # The last bytes of the picture can look like digits. Time tells them apart.
-                digits = line[2]
-                fits = (
-                    start
-                    for start in range(len(digits) - 1, -1, -1)
-                    if float(digits[start:] + line[3]) >= self._last + self._half_a_frame
-                )
-                start = next(fits, None)
-                if start is None:
-                    continue  # part of the picture
-                end += start
-                self._last = float(digits[start:] + line[3])
+        for match in self._END.finditer(buffer):
+            # The last bytes of the picture can look like digits. Time tells them apart.
+            start = match.start()
+            while start > position and buffer[start - 1 : start].isdigit():
+                start -= 1
+                milliseconds = float(buffer[start : match.end()])
+                if milliseconds >= self._last + self._half_a_frame:
+                    break
             else:
-                self._last = float(line[2] + line[3])
-            if end > position:
-                frames.append(bytes(buffer[position:end]))
-            position = line.end()
+                continue  # part of the picture
+            self._last = milliseconds
+            end = match.end()
+            if buffer.endswith(self._FIRST, position, start):
+                start -= len(self._FIRST)
+            if start > position:
+                frames.append(bytes(buffer[position:start]))
+            position = end
         del buffer[:position]
         return frames
 
