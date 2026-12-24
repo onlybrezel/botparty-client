@@ -16,7 +16,9 @@ DEFAULT_CHILD_OUTPUT_LIMIT = 64 * 1024
 DEFAULT_CHILD_TERMINATE_TIMEOUT = 2.0
 
 
-async def spawn_pipeline(commands: list[list[str]]) -> asyncio.subprocess.Process:
+async def spawn_pipeline(
+    commands: list[list[str]], output_buffer: int = 1 << 16
+) -> asyncio.subprocess.Process:
     """Start one command, or several joined by pipes, as one process group."""
 
     arguments = commands[0]
@@ -29,6 +31,8 @@ async def spawn_pipeline(commands: list[list[str]]) -> asyncio.subprocess.Proces
         stderr=asyncio.subprocess.PIPE,
         env=credential_minimized_environment(),
         start_new_session=True,
+        pipesize=output_buffer,
+        limit=output_buffer,
     )
 
 

@@ -69,6 +69,7 @@ class _Camera:
         self._delivered = False
         self._next_check = 0.0
         self._last_timestamp = 0
+        self._need_keyframe = False
 
     def restart(self) -> None:
         self.wake.set()
@@ -146,9 +147,11 @@ class _Camera:
 
     def _send(self, data: bytes, keyframe: bool) -> None:
         assert self._source is not None
+        if self._need_keyframe and not keyframe:
+            return
         self._last_timestamp = max(self._last_timestamp + 1, time.monotonic_ns() // 1000)
         kind = rtc.EncodedFrameType
-        self._source.capture_frame(
+        accepted = self._source.capture_frame(
             rtc.EncodedVideoFrame(
                 data=data,
                 width=self.settings.width,
@@ -158,7 +161,8 @@ class _Camera:
                 timestamp_us=self._last_timestamp,
             )
         )
-        self.frames += self._delivered
+        self._need_keyframe = not accepted  # later pictures build on the lost one
+        self.frames += accepted and self._delivered
 
     async def close(self, room: rtc.Room) -> None:
         """Take the track away, so viewers do not look at a frozen picture."""
