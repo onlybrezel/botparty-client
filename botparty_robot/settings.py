@@ -38,11 +38,3 @@ def device_key(config: RobotConfig) -> str:
 
 def movement_deadline_sec(config: RobotConfig) -> float:
     return float(config.safety.max_run_time_ms) / 1000.0
-
-
-def camera_bitrate_kbps(config: RobotConfig) -> int | None:
-    bitrate = getattr(config.camera, "bitrate", None)
-    if bitrate is None:
-        video: Any = getattr(config, "video", None)
-        bitrate = video.options.get("target_bitrate_kbps") if video is not None else None
-    return int(bitrate) if isinstance(bitrate, (int, float)) else None

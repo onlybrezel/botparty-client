@@ -50,7 +50,6 @@ class ClaimResponse(WireModel):
     token: str = Field(min_length=1)
     livekit_url: str = Field(min_length=1)
     robot_auth_token: str = Field(min_length=1)
-    publish_tokens: dict[str, str] = Field(default_factory=dict)
     stream: StreamPolicy | None = None
 
 

@@ -8,22 +8,15 @@ import logging
 import time
 from collections import deque
 from collections.abc import Callable, Coroutine
-from typing import Any, cast
+from typing import Any
 
 import aiohttp
-from livekit import rtc
 from pydantic import ValidationError
 
 from . import __version__, settings
 from .auth import AuthFailure, ClientAuthenticator
-from .client_media import ClientMediaComponent, MediaHost
-from .client_state import (
-    CameraRuntime,
-    WatchdogStats,
-    logger,
-    run_in_background,
-    should_emit_runtime_log,
-)
+from .client_media import Media
+from .client_state import logger, run_in_background
 from .config import RobotConfig
 from .control import RobotControl
 from .diagnostics import LogStream
@@ -36,15 +29,13 @@ from .systemd import notify_systemd
 MIN_RETRY_SEC = 5.0
 MAX_RETRY_SEC = 30.0
 TOKEN_REJECTED_RETRY_SEC = 60.0
-CAMERA_STALLED_AFTER_SEC = 15.0
-MAX_CAMERA_RESTART_WAIT_SEC = 60.0
 DEFAULT_LOG_STREAM_SEC = 120.0
 
 
 class BotPartyClient:
     def __init__(self, config: RobotConfig) -> None:
         self.config = config
-        self.stats = WatchdogStats()
+        self.control_disconnects = 0
         self.robot_auth_token = ""
         self.log_stream = LogStream((settings.claim_token(config),))
         self._running = False
@@ -58,36 +49,10 @@ class BotPartyClient:
         self._seen_action_ids: deque[str] = deque(maxlen=256)
         self._action_lock = asyncio.Lock()
 
-        # Shared with client_media.
-        self._room: rtc.Room | None = None
+        self.media = Media(config.cameras, config.microphone)
+        self._media_task: asyncio.Task[None] | None = None
         self._livekit_url = ""
-        self._livekit_connected = False
-        self._livekit_publish_token: str | None = None
-        self._livekit_publish_tokens: dict[str, str] = {}
-        self._remote_target_bitrate_kbps: int | None = None
-        self._planned_reconnect_at = 0.0
-        self._planned_reconnect_reason: str | None = None
-        self._planned_disconnect_notice_sent = False
-        self._shutdown_disconnect_task: asyncio.Task[None] | None = None
-        self._recovery_restart_task: asyncio.Task[None] | None = None
-        self._livekit_reconnect_task: asyncio.Task[None] | None = None
-        self._room_shutdown_task: asyncio.Task[None] | None = None
-        self._gateway_outage_started_at = 0.0
-        self._gateway_outage_scope: str | None = None
-        self._livekit_disconnected_during_gateway_outage = False
-        self._camera_restart_lock = asyncio.Lock()
-        self._active_room_session_id = 0
-        self._active_room_disconnected_event: asyncio.Event | None = None
-        self._room_reconnect_in_progress = False
-        self.media = ClientMediaComponent(cast(MediaHost, self))
-        self._configured_target_bitrate_kbps = self.media._parse_target_bitrate_kbps(
-            settings.camera_bitrate_kbps(config)
-        )
-        (
-            self._camera_runtimes,
-            self._primary_camera_id,
-        ) = self.media._build_initial_camera_runtime_state()
-        self.media._validate_media_mode()
+        self._livekit_token = ""
 
         self.api = ServerApi(self)
         self._authenticator = ClientAuthenticator(config, self._get_session)
@@ -106,7 +71,6 @@ class BotPartyClient:
             on_actions=self.on_actions,
             on_connected=self._on_control_connected,
             on_disconnected=self._on_control_disconnected,
-            on_shutdown=self._on_server_restart,
             refresh_login=self._refresh_login,
         )
         logging.getLogger("botparty").addHandler(self.log_stream)
@@ -137,33 +101,20 @@ class BotPartyClient:
             await self._publish_media()
             stable = time.monotonic() - started > MAX_RETRY_SEC
             media_retry = 2.0 if stable else min(media_retry * 2, MAX_RETRY_SEC)
-            planned = self._planned_reconnect_at - time.time()
-            self._planned_reconnect_at, self._planned_reconnect_reason = 0.0, None
-            await self._pause(max(media_retry, planned))
+            await self._pause(media_retry)
 
     async def shutdown(self) -> None:
         logger.info("Shutting down")
         notify_systemd("STOPPING=1")
         self._running = False
-        self._livekit_connected = False
         self._stopping.set()
         await self.control.stop(emergency=True)
 
-        await self.media._stop_media_tasks()
-        for task in (
-            *self._loops,
-            self._shutdown_disconnect_task,
-            self._recovery_restart_task,
-            self._livekit_reconnect_task,
-            self._room_shutdown_task,
-        ):
+        for task in (self._media_task, *self._loops):
             if task is not None and not task.done():
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await task
-        if self._room is not None:
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(self._room.disconnect(), timeout=3)
         await self.control.close()
         if self._http_session is not None:
             await self._http_session.close()
@@ -200,18 +151,13 @@ class BotPartyClient:
     async def _claim(self) -> bool:
         """Sign in with the claim token. Also used when the robot login has expired."""
 
-        result = await self._authenticator.claim(
-            publish_camera_ids=(
-                [runtime.camera_id for runtime in self._camera_runtimes]
-                if self._uses_direct_livekit_publisher()
-                else []
-            )
-        )
+        result = await self._authenticator.claim()
         if isinstance(result, AuthFailure):
             rejected = result.code == "token_rejected"
             if rejected:
                 # Nothing of this robot may stay online with a withdrawn token.
-                self._livekit_connected = False
+                if self._media_task is not None:
+                    self._media_task.cancel()
                 self._claim_retry_sec = TOKEN_REJECTED_RETRY_SEC
             else:
                 self._claim_retry_sec = min(
@@ -228,9 +174,9 @@ class BotPartyClient:
         self._robot_id = result.robot_id
         self.robot_auth_token = result.robot_auth_token
         self._livekit_url = result.livekit_url
-        self._livekit_publish_token = result.token
-        self._livekit_publish_tokens = result.publish_tokens
-        self._remote_target_bitrate_kbps = result.target_bitrate_kbps
+        self._livekit_token = result.token
+        if result.stream is not None:
+            self._apply_stream_policy(result.stream)
         return True
 
     async def _refresh_login(self) -> float | None:
@@ -242,22 +188,11 @@ class BotPartyClient:
         notify_systemd("STATUS=Connected")
         run_in_background(self.api.report(), "Report")
         self._send_telemetry_soon()
-        try:
-            await self.media._handle_gateway_reconnected(reason, "app")
-        except Exception as exc:
-            logger.warning("Video recovery failed: %s", exc)
 
     async def _on_control_disconnected(self) -> None:
         notify_systemd("STATUS=Connection lost, reconnecting")
-        self.stats.reconnect_attempts += 1
+        self.control_disconnects += 1
         await self.control.stop()
-        try:
-            await self.media._handle_gateway_disconnected("app")
-        except Exception as exc:
-            logger.warning("Video handling failed: %s", exc)
-
-    async def _on_server_restart(self, reason: str, message: str, retry_after_sec: float) -> None:
-        await self.media._handle_gateway_shutdown(reason, message, retry_after_sec, "app")
 
     def _send_telemetry_soon(self) -> None:
         run_in_background(self.api.send_telemetry(), "Telemetry")
@@ -295,11 +230,11 @@ class BotPartyClient:
                 except Exception as exc:
                     logger.warning("Dashboard action %s failed: %s", action.type, exc)
             if stream is not None:
-                await self._apply_stream_policy(stream)
+                self._apply_stream_policy(stream)
 
     async def _run_action(self, action: RemoteAction) -> None:
         if action.type == "restart_video":
-            await self._restart_camera_pipeline("restart from the dashboard")
+            self.media.restart()
         elif action.type == "restart_control":
             await self.control.restart_hardware()
         elif action.type == "restart_chat":
@@ -311,78 +246,22 @@ class BotPartyClient:
         else:
             logger.info("This version does not know the action %s", action.type)
 
-    async def _apply_stream_policy(self, stream: StreamPolicy) -> None:
-        bitrate_before = self._effective_target_bitrate_kbps()
-        camera_before = self._primary_camera_id
-        self._remote_target_bitrate_kbps = stream.target_bitrate_kbps
-        camera_id = (stream.active_camera_id or "").strip().lower()
-        if camera_id != camera_before and any(
-            runtime.camera_id == camera_id for runtime in self._camera_runtimes
-        ):
-            self._primary_camera_id = camera_id
-            await self.media._sync_on_demand_cameras()
-        if (
-            self._effective_target_bitrate_kbps() != bitrate_before
-            or self._primary_camera_id != camera_before
-        ) and self._livekit_connected:
-            await self._restart_camera_pipeline("new video settings")
+    def _apply_stream_policy(self, stream: StreamPolicy) -> None:
+        self.media.set_policy(
+            stream.target_bitrate_kbps, (stream.active_camera_id or "").strip().lower()
+        )
 
     # --- Video -------------------------------------------------------------------------
 
     async def _publish_media(self) -> None:
-        """Publish until LiveKit disconnects or the client stops."""
+        """Publish until the video connection ends. A missing camera does not end it."""
 
-        if self._uses_direct_livekit_publisher():
-            self._room = None
-            self._livekit_connected = True
-            try:
-                await self._start_cameras_and_wait()
-            finally:
-                self._livekit_connected = False
-                await self._stop_media_tasks()
-        else:
-            await self._publish_in_room()
-
-    async def _publish_in_room(self) -> None:
-        room = rtc.Room()
-        self._active_room_session_id += 1
-        session_id = self._active_room_session_id
-        disconnected = asyncio.Event()
-
-        @room.on("disconnected")
-        def on_disconnected(*_args: object) -> None:
-            disconnected.set()
-            if session_id != self._active_room_session_id:
-                return
-            if self._gateway_outage_started_at > 0:
-                self._livekit_disconnected_during_gateway_outage = True
-            if self._running:
-                if self._livekit_connected and self._planned_reconnect_at <= time.time():
-                    logger.warning("Video connection lost")
-                self._livekit_connected = False
-
-        self._room = room
-        self._active_room_disconnected_event = disconnected
-        try:
-            await room.connect(self._livekit_url, self._livekit_publish_token or "")
-            self._livekit_connected = True
-            self._planned_disconnect_notice_sent = False
-            logger.info("Video connection ready")
-            await self._start_cameras_and_wait()
-        except Exception as exc:
-            logger.error("Video connection failed: %s", exc)
-        finally:
-            self._livekit_connected = False
-            await self._stop_media_tasks()
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(room.disconnect(), timeout=5)
-            self._room = None
-            self._active_room_disconnected_event = None
-
-    async def _start_cameras_and_wait(self) -> None:
-        await self.media._start_all_cameras()
-        while self._running and self._livekit_connected:
-            await self._pause(0.5)
+        self._media_task = asyncio.create_task(
+            self.media.run(self._livekit_url, self._livekit_token), name="Video"
+        )
+        await asyncio.wait({self._media_task})
+        if not self._media_task.cancelled() and (error := self._media_task.exception()):
+            logger.warning("Video failed, starting again: %r", error)
 
     async def _watchdog_loop(self) -> None:
         while True:
@@ -393,61 +272,6 @@ class BotPartyClient:
         while True:
             await asyncio.sleep(1)
             await self.control.retry_failed_stop()
-            for runtime in self._camera_runtimes:
-                await self._supervise_camera(runtime)
-
-    async def _supervise_camera(self, runtime: CameraRuntime) -> None:
-        now = time.monotonic()
-        frames = runtime.manager.frame_count
-        if frames > runtime.last_frame_count:
-            runtime.last_frame_count = frames
-            runtime.last_frame_at_monotonic = now
-            runtime.state = "streaming"
-            runtime.last_error = None
-            if now - runtime.started_at_monotonic >= MAX_CAMERA_RESTART_WAIT_SEC:
-                runtime.restart_count = 0
-
-        task = runtime.task
-        if (
-            task is None
-            or not self._livekit_connected
-            or runtime.video_profile.capture_mode() == "none"
-        ):
-            return
-        self._supervise_audio(runtime)
-        if task.done():
-            error = None if task.cancelled() else task.exception()
-            problem = str(error) if error else "the camera stopped"
-        elif now - (runtime.last_frame_at_monotonic or runtime.started_at_monotonic) > (
-            CAMERA_STALLED_AFTER_SEC
-        ):
-            problem = "no new pictures"
-        else:
-            return
-
-        if problem != runtime.last_error:
-            runtime.last_error = problem
-            logger.warning("Camera %s: %s. Trying again.", runtime.camera_id, problem)
-        runtime.state = "restarting"
-        wait = min(5.0 * runtime.restart_count, MAX_CAMERA_RESTART_WAIT_SEC)
-        if now - runtime.started_at_monotonic >= wait:
-            runtime.restart_count += 1
-            self.stats.camera_task_restarts += 1
-            await self._restart_camera_pipeline(problem, runtime.camera_id)
-
-    def _supervise_audio(self, runtime: CameraRuntime) -> None:
-        audio = runtime.manager.audio_task
-        if (
-            audio is None
-            or not audio.done()
-            or not runtime.include_audio
-            or not runtime.video_profile.has_audio()
-        ):
-            return
-        if not audio.cancelled() and (error := audio.exception()) is not None:
-            logger.warning("Microphone stopped, starting again: %s", error)
-        if self._room is not None:
-            runtime.manager.restart_audio(self._room, lambda: self._running)
 
     # --- Local status page -------------------------------------------------------------
 
@@ -458,57 +282,13 @@ class BotPartyClient:
             "robotId": self._robot_id,
             "problem": self._last_claim_problem,
             "controlConnected": self._gateway.connected,
-            "livekitConnected": self._livekit_connected,
+            "livekitConnected": self.media.connected,
             "emergencyStopped": safety.emergency,
             "stopFailed": self.control.stop_failed,
             "commandsReceived": self.control.commands_received,
-            "controlDisconnects": self.stats.control_disconnects,
-            "cameras": [
-                {
-                    "id": runtime.camera_id,
-                    "state": runtime.state,
-                    "frames": runtime.manager.frame_count,
-                    "restarts": runtime.restart_count,
-                    "lastError": runtime.last_error,
-                }
-                for runtime in self._camera_runtimes
-            ],
+            "controlDisconnects": self.control_disconnects,
+            "cameras": self.media.status(),
         }
 
-    # --- Used by client_media and the command line -------------------------------------
 
-    def _media_required(self) -> bool:
-        return any(
-            runtime.video_profile.capture_mode() != "none" for runtime in self._camera_runtimes
-        )
-
-    def _total_camera_frames(self) -> int:
-        return self.media._total_camera_frames()
-
-    def _uses_direct_livekit_publisher(self) -> bool:
-        return self.media._uses_direct_livekit_publisher()
-
-    def _default_target_bitrate_kbps(self, runtime: CameraRuntime | None = None) -> int:
-        return self.media._default_target_bitrate_kbps(runtime)
-
-    def _resolve_target_bitrate_kbps(
-        self, *, remote: int | None, configured: int | None, default: int
-    ) -> int:
-        return self.media._resolve_target_bitrate_kbps(
-            remote=remote, configured=configured, default=default
-        )
-
-    def _effective_target_bitrate_kbps(self) -> int:
-        return self.media._effective_target_bitrate_kbps()
-
-    async def _restart_camera_pipeline(self, reason: str, camera_id: str | None = None) -> None:
-        await self.media._restart_camera_pipeline(reason, camera_id)
-
-    async def _stop_media_tasks(self) -> None:
-        await self.media._stop_media_tasks()
-
-    async def _trigger_hardware_stop(self, reason: str) -> bool:
-        return await self.control.stop()
-
-
-__all__ = ["BotPartyClient", "CameraRuntime", "should_emit_runtime_log"]
+__all__ = ["BotPartyClient"]

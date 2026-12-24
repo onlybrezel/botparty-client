@@ -7,7 +7,7 @@ import contextlib
 import re
 import shutil
 import subprocess
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from typing import Literal
 
 from .process_group import run_sandboxed, spawn_pipeline, stop_process
@@ -24,7 +24,7 @@ class MicrophoneError(Exception):
     """The microphone gives no sound. The text is meant for the user."""
 
 
-async def microphone_frames(device: str) -> AsyncIterator[bytes]:
+async def microphone_frames(device: str) -> AsyncGenerator[bytes]:
     """Yield 20 ms pieces of sound until the microphone stops."""
     if device == "test":
         command = ["ffmpeg", "-nostdin", "-loglevel", "error", "-re", "-f", "lavfi"]

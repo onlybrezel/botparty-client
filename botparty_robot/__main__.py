@@ -43,10 +43,8 @@ def _parser() -> argparse.ArgumentParser:
 
 
 async def _run_robot(config: RobotConfig) -> int:
-    from .client import BotPartyClient, should_emit_runtime_log
+    from .client import BotPartyClient
 
-    for handler in logging.getLogger().handlers:
-        handler.addFilter(should_emit_runtime_log)
     client = BotPartyClient(config)
     logger.info("BotParty robot client %s, server %s", __version__, config.server.url)
     loop = asyncio.get_running_loop()

@@ -170,8 +170,11 @@ def test_a_silent_camera_is_reported_and_its_process_ends(
     _frames, error = collect(CameraStream(settings()))
     assert error == "Camera test sends no picture."
     assert time.monotonic() - started < 5
+    group = int((tmp_path / "pid").read_text())
     with pytest.raises(ProcessLookupError):
-        os.killpg(int((tmp_path / "pid").read_text()), 0)
+        for _ in range(100):  # init needs a moment to collect the killed child
+            os.killpg(group, 0)
+            time.sleep(0.02)
 
 
 def test_the_pi_camera_is_piped_into_ffmpeg(monkeypatch: pytest.MonkeyPatch) -> None:
