@@ -72,7 +72,7 @@ class DiagnosticsUploader:
         endpoint = f"{self._api_url}/api/v1/robots/logs"
         async with session.post(
             endpoint,
-            json=payload,
+            json={"lines": payload["lines"]},
             headers=headers,
             timeout=aiohttp.ClientTimeout(total=5),
             allow_redirects=False,

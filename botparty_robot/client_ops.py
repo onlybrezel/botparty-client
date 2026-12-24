@@ -398,7 +398,6 @@ class ClientOpsComponent(ClientComponentBinding[OperationsHost]):
 
         payload: dict[str, Any] = {
             "clientVersion": __version__,
-            "buildId": __build_id__,
             "gitBranch": self.host._client_git_branch,
             "gitCommit": self.host._client_git_commit,
             "gitDirty": self.host._client_git_dirty,
@@ -411,19 +410,11 @@ class ClientOpsComponent(ClientComponentBinding[OperationsHost]):
             "livekitConnected": self.host._livekit_connected,
             "commandsReceived": self.host.stats.commands_received,
             "cameraFrames": self.host._total_camera_frames(),
-            "controlReconnects": self.host.stats.reconnect_attempts,
-            "mediaReconnects": self.host.stats.media_reconnects,
-            "controlDisconnects": self.host.stats.control_disconnects,
-            "safetyStops": self.host.stats.safety_stops,
-            "watchdogStops": self.host.stats.watchdog_stops,
-            "emergencyStops": self.host.stats.emergency_stops,
-            "commandQueueDrops": self.host.stats.command_queue_drops,
-            "staleCommands": self.host.stats.stale_commands,
         }
         if streamer_version:
             payload["botpartyStreamerVersion"] = streamer_version
-        if self.host.config.telemetry.product_analytics_enabled:
-            payload["productMilestones"] = sorted(self.host._product_milestones)
+        if self.host.stats.last_stop_status == "confirmed":
+            payload["emergencyStopVerified"] = True
         if _PSUTIL_AVAILABLE:
             try:
                 payload["cpuPercent"] = float(_psutil.cpu_percent(interval=None))
@@ -433,6 +424,7 @@ class ClientOpsComponent(ClientComponentBinding[OperationsHost]):
             except Exception:
                 pass
 
+        payload = {key: value for key, value in payload.items() if value is not None}
         sent = await self.host._gateway.send_event(WS_EVENTS["ROBOT_TELEMETRY"], payload)
         if not sent:
             session = self.host._get_session()

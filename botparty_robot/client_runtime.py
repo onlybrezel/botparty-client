@@ -346,9 +346,8 @@ class ClientLifecycleComponent(ClientComponentBinding[LifecycleHost]):
             frames = runtime.manager.frame_count
             if not runtime.manager.video_track_published:
                 return False
-            first_frame_count = int(getattr(runtime, "last_frame_count", 0))
             last_frame = float(getattr(runtime, "last_frame_at_monotonic", 0.0))
-            if frames <= first_frame_count or last_frame <= 0:
+            if frames <= 0 or last_frame <= 0:
                 return False
             if last_frame > 0 and now - last_frame > 15:
                 return False

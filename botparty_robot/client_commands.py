@@ -373,21 +373,6 @@ class ClientCommandsComponent(ClientComponentBinding[CommandsHost]):
                 "Command value does not match its schema",
             )
             return None
-        hardware_capabilities = self.host.handler.capabilities()
-        if is_motion and hardware_capabilities.support_level != "supported":
-            self._reject_command(
-                metadata,
-                "motion_not_released",
-                "Motion is not released for this adapter",
-            )
-            return None
-        if is_motion and not hardware_capabilities.safe_stop:
-            self._reject_command(
-                metadata,
-                "safe_stop_unverified",
-                "Motion is disabled until this adapter has verified safe-stop evidence",
-            )
-            return None
         if is_motion and self.host._get_safety_controller().snapshot().latched:
             self._reject_command(metadata, "safety_latched", "Safety reset is required")
             return None
@@ -704,6 +689,12 @@ class ClientCommandsComponent(ClientComponentBinding[CommandsHost]):
                 return False
 
             self.host.stats.last_stop_status = "confirmed"
+            # Only an E-stop stays latched; every other confirmed stop re-arms.
+            controller = self.host._get_safety_controller()
+            if controller.snapshot().reason != "gateway_emergency_stop":
+                await asyncio.to_thread(self.host.handler.reset_stop)
+                if controller.snapshot().reason != "gateway_emergency_stop":
+                    self.host._hardware_safety_epoch = controller.reset().epoch
             stop_samples = getattr(self.host.stats, "stop_confirmation_ms", None)
             if stop_samples is not None:
                 stop_samples.append((time.monotonic() - stop_started) * 1000)

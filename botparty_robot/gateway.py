@@ -43,6 +43,7 @@ class GatewayConnection:
         on_reconnect_attempt: Callable[[], None] | None = None,
         on_connected: Callable[[], Awaitable[None]] | None = None,
         on_outcome_ack: Callable[[str], None] | None = None,
+        refresh_auth: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self.config = config
         self._on_command = on_command
@@ -54,6 +55,7 @@ class GatewayConnection:
         self._on_reconnect_attempt = on_reconnect_attempt
         self._on_connected = on_connected
         self._on_outcome_ack = on_outcome_ack
+        self._refresh_auth = refresh_auth
         self._running_fn = running_fn
         self._session_provider = session_provider
         self._connected = False
@@ -196,6 +198,8 @@ class GatewayConnection:
                 raise
             except Exception as exc:
                 reconnect_delay = self._consume_reconnect_delay(default_delay=reconnect_delay)
+                if "Invalid robot authorization" in str(exc) and self._refresh_auth is not None:
+                    await self._refresh_auth()
                 logger.warning(
                     "Control websocket disconnected (%s); retrying in %ds",
                     exc,

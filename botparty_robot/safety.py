@@ -92,8 +92,9 @@ class SafetyController:
         with self._lock:
             self._cancelled.set()
             self._epoch += 1
+            if not self._latched or self._reason != "gateway_emergency_stop":
+                self._reason = reason
             self._latched = True
-            self._reason = reason
             self._stopped_at_monotonic = time.monotonic()
             return self.snapshot()
 

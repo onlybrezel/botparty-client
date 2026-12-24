@@ -13,6 +13,7 @@ from typing import Any, Literal, cast
 
 import aiohttp
 from livekit import rtc
+from pydantic import SecretStr
 
 from .auth import AuthResult, ClientAuthenticator
 from .capabilities import build_capability_manifest
@@ -84,6 +85,7 @@ class BotPartyClient:
             on_reconnect_attempt=self.lifecycle._handle_gateway_reconnect_attempt,
             on_connected=self.control._on_gateway_connected,
             on_outcome_ack=self.control._on_outcome_ack,
+            refresh_auth=self._refresh_robot_auth,
             running_fn=lambda: self._running,
         )
 
@@ -114,9 +116,8 @@ class BotPartyClient:
             or config.state.directory is not None
             or os.getenv("BOTPARTY_STATE_DIR", "").strip()
         )
-        self._outcome_outbox = (
-            OutcomeOutbox(resolve_state_directory(config.state)) if durable_outbox_enabled else None
-        )
+        # The server neither stores nor confirms outcomes, so results are sent once.
+        self._outcome_outbox: OutcomeOutbox | None = None
         self._outbox_drain_lock = asyncio.Lock()
         self._hardware_commands = HardwareCommandQueue(self.config.safety.command_queue_size)
         self._http_session: aiohttp.ClientSession | None = None
@@ -258,6 +259,11 @@ class BotPartyClient:
 
     async def _authenticate(self) -> AuthResult | None:
         return await self.operations._authenticate()
+
+    async def _refresh_robot_auth(self) -> None:
+        auth = await self._authenticate()
+        if auth is not None:
+            self.config.server.robot_auth_token = SecretStr(auth.robot_auth_token)
 
     async def _actions_loop(self) -> None:
         await self.operations._actions_loop()
