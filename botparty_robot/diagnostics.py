@@ -1,106 +1,48 @@
-"""Bounded, acknowledged diagnostics upload service."""
+"""Sends the client's own log to the dashboard while the owner is looking at it."""
 
 from __future__ import annotations
 
-import json
+import logging
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
+from typing import Any
 
-import aiohttp
+from .redaction import redact_text
 
-from .client_state import DiagnosticRecord
-from .config import DiagnosticsConfig
+BUFFER_LINES = 400
+BATCH_LINES = 50
+MAX_LINE_LENGTH = 4_000
 
 
-class DiagnosticsUploader:
-    def __init__(
-        self,
-        *,
-        config: DiagnosticsConfig,
-        api_url: str,
-        records: deque[DiagnosticRecord],
-        session: Callable[[], aiohttp.ClientSession],
-        auth_token: Callable[[], str | None],
-        client_id: Callable[[], str | None],
-    ) -> None:
-        self._config = config
-        self._api_url = api_url.rstrip("/")
-        self._records = records
-        self._session = session
-        self._auth_token = auth_token
-        self._client_id = client_id
-        self.acked_sequence = 0
+class LogStream(logging.Handler):
+    """Keeps the latest log lines without secrets and uploads them on request."""
 
-    async def upload_once(self, enabled_until: float) -> bool:
-        if not self._config.upload_enabled or time.time() >= enabled_until:
-            return False
-        token = (self._auth_token() or "").strip()
-        if not token:
-            return False
-        cutoff = time.time() - self._config.retention_sec
-        while self._records and self._records[0].created_at < cutoff:
-            self._records.popleft()
-        pending = [record for record in self._records if record.sequence > self.acked_sequence]
-        if not pending:
-            return False
-        batch = pending[: self._config.batch_lines]
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "Content-Type": "application/json",
-        }
-        payload: dict[str, object] = {
-            "clientId": self._client_id(),
-            "sequenceStart": batch[0].sequence,
-            "sequenceEnd": batch[-1].sequence,
-            "lines": [record.line for record in batch],
-        }
-        acknowledged = await self._post(self._session(), headers, payload)
-        if acknowledged is None:
-            return False
-        self.acked_sequence = max(self.acked_sequence, acknowledged)
-        while self._records and self._records[0].sequence <= self.acked_sequence:
-            self._records.popleft()
-        return True
+    def __init__(self, token: str) -> None:
+        super().__init__(level=logging.INFO)
+        self.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
+        self._token = token
+        self._lines: deque[str] = deque(maxlen=BUFFER_LINES)
+        self._batch: list[str] = []
+        self._enabled_until = 0.0
 
-    async def _post(
-        self,
-        session: aiohttp.ClientSession,
-        headers: dict[str, str],
-        payload: dict[str, object],
-    ) -> int | None:
-        endpoint = f"{self._api_url}/api/v1/robots/logs"
-        async with session.post(
-            endpoint,
-            json=payload,
-            headers=headers,
-            timeout=aiohttp.ClientTimeout(total=5),
-            allow_redirects=False,
-        ) as response:
-            if response.status not in (200, 201, 204):
-                return None
-            return await self._acknowledged_sequence(response, payload)
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            line = redact_text(self.format(record), self._token)
+        except Exception:
+            return
+        self._lines.append(line[:MAX_LINE_LENGTH])
 
-    async def _acknowledged_sequence(
-        self,
-        response: aiohttp.ClientResponse,
-        payload: dict[str, object],
-    ) -> int:
-        sequence_start_value = payload.get("sequenceStart")
-        sequence_end_value = payload.get("sequenceEnd")
-        if not isinstance(sequence_start_value, int) or not isinstance(sequence_end_value, int):
-            raise ValueError("diagnostics batch has invalid sequence bounds")
-        sequence_start = sequence_start_value
-        sequence_end = sequence_end_value
-        if response.content_type == "application/json":
-            raw = await response.content.read(4_097)
-            if len(raw) > 4_096:
-                raise ValueError("diagnostics acknowledgement exceeds 4 KiB")
-            body = json.loads(raw)
-            if isinstance(body, dict):
-                acknowledgement: object = body.get("ackSequence")
-                if isinstance(acknowledgement, int):
-                    if acknowledgement < sequence_start or acknowledgement > sequence_end:
-                        raise ValueError("diagnostics acknowledgement is outside the batch")
-                    return acknowledgement
-        return sequence_end
+    def enable(self, seconds: float) -> None:
+        self._enabled_until = time.monotonic() + seconds
+
+    async def upload(self, post: Callable[[dict[str, Any]], Coroutine[Any, Any, bool]]) -> None:
+        """Send the next lines. A batch that did not arrive is sent again."""
+
+        if time.monotonic() >= self._enabled_until:
+            return
+        if not self._batch:
+            count = min(BATCH_LINES, len(self._lines))
+            self._batch = [self._lines.popleft() for _ in range(count)]
+        if self._batch and await post({"lines": self._batch}):
+            self._batch = []

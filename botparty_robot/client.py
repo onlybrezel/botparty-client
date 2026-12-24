@@ -1,328 +1,271 @@
-"""Main BotParty robot client - connects to LiveKit and handles commands."""
+"""The robot client: signs in, publishes video and keeps everything running."""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
-import os
-import platform
+import time
 from collections import deque
-from collections.abc import Coroutine
-from pathlib import Path
-from typing import Any, Literal, cast
+from collections.abc import Callable, Coroutine
+from typing import Any
 
 import aiohttp
-from livekit import rtc
+from pydantic import ValidationError
 
-from .auth import AuthResult, ClientAuthenticator
-from .capabilities import build_capability_manifest
-from .client_commands import ClientCommandsComponent, CommandsHost
-from .client_media import ClientMediaComponent, MediaHost
-from .client_ops import ClientOpsComponent, OperationsHost
-from .client_runtime import ClientLifecycleComponent, LifecycleHost
-from .client_state import (
-    CameraRuntime,
-    DiagnosticRecord,
-    DiagnosticsBufferHandler,
-    QueuedTTSCommand,
-    WatchdogStats,
-    should_emit_runtime_log,
-)
-from .command_queue import HardwareCommandQueue
+from .auth import AuthFailure, ClientAuthenticator
+from .client_media import Media
+from .client_state import logger, run_in_background
 from .config import RobotConfig
-from .device_state import resolve_state_directory
-from .diagnostics import DiagnosticsUploader
-from .faults import FaultRegistry
-from .gateway import GatewayConnection
-from .hardware import create_hardware
-from .ota import UpdateManager
-from .outbox import OutcomeOutbox
-from .safety import SafetyController
-from .tts import create_tts_profile
+from .control import RobotControl
+from .diagnostics import LogStream
+from .gateway import GatewayConnection, websocket_url
+from .protocol import RemoteAction, RemoteActionsPayload, StreamPolicy
+from .server_api import ServerApi
+from .systemd import notify_systemd
+
+MIN_RETRY_SEC = 5.0
+MAX_RETRY_SEC = 30.0
+TOKEN_REJECTED_RETRY_SEC = 60.0
+DEFAULT_LOG_STREAM_SEC = 120.0
 
 
 class BotPartyClient:
     def __init__(self, config: RobotConfig) -> None:
         self.config = config
-        self.lifecycle = ClientLifecycleComponent(cast(LifecycleHost, self))
-        self.media = ClientMediaComponent(cast(MediaHost, self))
-        self.operations = ClientOpsComponent(cast(OperationsHost, self))
-        self.control = ClientCommandsComponent(cast(CommandsHost, self))
-        self._safety = SafetyController()
-        self._runtime_faults = FaultRegistry()
-        self.handler = create_hardware(config)
-        self.tts = create_tts_profile(config)
-        self._repo_root = Path(__file__).resolve().parents[1]
-        (
-            self._client_git_branch,
-            self._client_git_commit,
-            self._client_git_dirty,
-        ) = self.operations._read_git_metadata()
-        self._python_version = platform.python_version()
+        self.control_disconnects = 0
+        self.robot_auth_token = ""
+        self.log_stream = LogStream(config.server.claim_token)
         self._running = False
-        self._room: rtc.Room | None = None
-        self._robot_id: str | None = None
-        self._configured_target_bitrate_kbps = self.media._parse_target_bitrate_kbps(
-            self.config.video.options.get("target_bitrate_kbps")
-        )
-        self._remote_target_bitrate_kbps: int | None = None
-        self._livekit_connected = False
-        self._livekit_publish_token: str | None = None
-        self._livekit_publish_tokens: dict[str, str] = {}
-        (
-            self._camera_runtimes,
-            self._primary_camera_id,
-        ) = self.media._build_initial_camera_runtime_state()
-        self._gateway = GatewayConnection(
-            config,
-            on_command=self.control._on_gateway_command,
-            on_emergency_stop=self.control._on_gateway_emergency_stop,
-            on_actions=self.operations._apply_remote_actions_payload,
-            session_provider=self.lifecycle._get_session,
-            on_shutdown=self.media._handle_gateway_shutdown,
-            on_reconnected=self.media._handle_gateway_reconnected,
-            on_disconnected=self.media._handle_gateway_disconnected,
-            on_reconnect_attempt=self.lifecycle._handle_gateway_reconnect_attempt,
-            on_connected=self.control._on_gateway_connected,
-            on_outcome_ack=self.control._on_outcome_ack,
-            running_fn=lambda: self._running,
-        )
-
-        self._heartbeat_task: asyncio.Task[None] | None = None
-        self._watchdog_task: asyncio.Task[None] | None = None
-        self._actions_task: asyncio.Task[None] | None = None
-        self._diag_upload_task: asyncio.Task[None] | None = None
-        self._tts_task: asyncio.Task[None] | None = None
-        self._gateway_task: asyncio.Task[None] | None = None
-        self._command_task: asyncio.Task[None] | None = None
-        self._health_task: asyncio.Task[None] | None = None
-        self._health_started_event = asyncio.Event()
-        self._health_start_error: str | None = None
-        self._supervisor_last_tick_monotonic = 0.0
-        self._systemd_ready_sent = False
-        self._tts_queue: asyncio.Queue[QueuedTTSCommand] = asyncio.Queue(maxsize=20)
-        self._hardware_lock = asyncio.Lock()
-        self._stop_lock = asyncio.Lock()
-        self._stop_worker_task: asyncio.Task[None] | None = None
-        self._hardware_safety_epoch = 0
-        self._latest_motion_command_id = 0
-        self._motion_deadline_handle: asyncio.TimerHandle | None = None
-        self._motion_deadline_generation = 0
-        self._processed_action_ids: deque[str] = deque(maxlen=1_024)
-        self._processed_remote_action_ids: deque[str] = deque(maxlen=256)
-        durable_outbox_enabled = bool(
-            config._source_path is not None
-            or config.state.directory is not None
-            or os.getenv("BOTPARTY_STATE_DIR", "").strip()
-        )
-        self._outcome_outbox = (
-            OutcomeOutbox(resolve_state_directory(config.state)) if durable_outbox_enabled else None
-        )
-        self._outbox_drain_lock = asyncio.Lock()
-        self._hardware_commands = HardwareCommandQueue(self.config.safety.command_queue_size)
+        self._stopping = asyncio.Event()
+        self._loops: list[asyncio.Task[None]] = []
+        self._gateway_started = False
         self._http_session: aiohttp.ClientSession | None = None
-        self._authenticator = ClientAuthenticator(config, self.lifecycle._get_session)
-        self._planned_reconnect_at = 0.0
-        self._planned_reconnect_reason: str | None = None
-        self._planned_disconnect_notice_sent = False
-        self._shutdown_disconnect_task: asyncio.Task[None] | None = None
-        self._recovery_restart_task: asyncio.Task[None] | None = None
-        self._livekit_reconnect_task: asyncio.Task[None] | None = None
-        self._gateway_outage_started_at = 0.0
-        self._gateway_outage_scope: str | None = None
-        self._livekit_disconnected_during_gateway_outage = False
-        self._camera_restart_lock = asyncio.Lock()
-        self._room_session_seq = 0
-        self._active_room_session_id = 0
-        self._active_room_disconnected_event: asyncio.Event | None = None
-        self._room_shutdown_task: asyncio.Task[None] | None = None
-        self._room_reconnect_in_progress = False
-        self._media_connection_attempts = 0
-        self._update_in_progress = False
-        self._active_update_action_id: str | None = None
-        self._update_manager = UpdateManager(config.ota) if config.ota.enabled else None
-        self._ota_confirmed = False
-        self._product_milestones: set[str] = set()
-        if config.telemetry.product_analytics_enabled and config._legacy_migration_used:
-            self._product_milestones.add("legacy_config_migrated")
-        self.media._validate_media_mode()
-        self._capability_manifest = build_capability_manifest(
-            self.config,
-            self.handler,
-            self._camera_runtimes,
-            self.tts,
-        )
+        self._robot_id: str | None = None
+        self._last_claim_problem: str | None = None
+        self._claim_retry_sec = 0.0
+        self._seen_action_ids: deque[str] = deque(maxlen=256)
+        self._action_lock = asyncio.Lock()
 
-        self.stats = WatchdogStats()
-        self._diag_enabled_until = 0.0
-        self._diag_buffer: deque[DiagnosticRecord] = deque(
-            maxlen=self.config.diagnostics.buffer_lines
-        )
-        self._diagnostics_uploader = DiagnosticsUploader(
-            config=self.config.diagnostics,
-            api_url=self.config.server.api_url,
-            records=self._diag_buffer,
-            session=self.lifecycle._get_session,
-            auth_token=self.config.server.robot_auth_token_value,
-            client_id=lambda: self._robot_id,
-        )
-        self._last_heartbeat_stale_warning_at = 0.0
-        self._last_telemetry_sent_at = 0.0
-        self._last_cpu_sample: tuple[float, float] | None = None
-        self.operations._prime_cpu_sample()  # Prime /proc/stat for the first telemetry delta.
+        self.media = Media(config.cameras, config.microphone)
+        self._media_task: asyncio.Task[None] | None = None
+        self._livekit_url = ""
+        self._livekit_token = ""
 
-        self._diag_handler = DiagnosticsBufferHandler(
-            self._diag_buffer,
-            redaction_literals=tuple(self.config.diagnostics.redaction_literals),
+        self.api = ServerApi(self)
+        self._authenticator = ClientAuthenticator(config, self._get_session)
+        self.control = RobotControl(
+            config,
+            send_event=lambda event, data: self._gateway.send_event(event, data),
+            on_emergency_change=self._send_telemetry_soon,
         )
-        self._diag_handler.setFormatter(
-            logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+        self._gateway = GatewayConnection(
+            websocket_url(config.server.url),
+            session=self._get_session,
+            auth_token=lambda: self.robot_auth_token,
+            running=lambda: self._running,
+            on_command=self.control.on_command,
+            on_emergency_stop=self.control.on_emergency_stop,
+            on_actions=self.on_actions,
+            on_connected=self._on_control_connected,
+            on_disconnected=self._on_control_disconnected,
+            refresh_login=self._refresh_login,
         )
-        logging.getLogger("botparty").addHandler(self._diag_handler)
+        logging.getLogger("botparty").addHandler(self.log_stream)
+
+    # --- Start and stop ----------------------------------------------------------------
 
     async def run(self) -> None:
-        await self.lifecycle.run()
+        self._running = True
+        notify_systemd("READY=1\nSTATUS=Connecting")
+        await self.control.stop()
+        self._start_loop("Watchdog", self._watchdog_loop)
+        self._start_loop("Commands", self.control.command_loop)
+        self._start_loop("Speech", self.control.speech_loop)
+        self._start_loop("Supervisor", self._supervisor_loop)
+        self._start_loop("Reports", self.api.report_loop)
+        self._start_loop("Logs", self.api.log_loop)
+
+        media_retry = 2.0
+        while self._running:
+            if not await self._claim():
+                await self._pause(self._claim_retry_sec)
+                continue
+            if not self._gateway_started:
+                self._gateway_started = True
+                self._start_loop("Control connection", self._gateway.run)
+            started = time.monotonic()
+            await self._publish_media()
+            stable = time.monotonic() - started > MAX_RETRY_SEC
+            media_retry = 2.0 if stable else min(media_retry * 2, MAX_RETRY_SEC)
+            await self._pause(media_retry)
 
     async def shutdown(self) -> None:
-        await self.lifecycle.shutdown()
+        logger.info("Shutting down")
+        notify_systemd("STOPPING=1")
+        self._running = False
+        self._stopping.set()
+        await self.control.stop(emergency=True)
 
-    def _record_fault(
-        self,
-        code: str,
-        subsystem: str,
-        *,
-        retryable: bool,
-        safe_detail: str = "",
-    ) -> None:
-        self.lifecycle._record_fault(
-            code,
-            subsystem,
-            retryable=retryable,
-            safe_detail=safe_detail,
-        )
+        for task in (self._media_task, *self._loops):
+            if task is not None and not task.done():
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
+        await self.control.close()
+        if self._http_session is not None:
+            await self._http_session.close()
+        logging.getLogger("botparty").removeHandler(self.log_stream)
+        logger.info("Stopped")
 
-    def _record_product_milestone(self, name: str) -> None:
-        self.operations._record_product_milestone(name)
+    def _start_loop(self, name: str, work: Callable[[], Coroutine[Any, Any, None]]) -> None:
+        """Run a loop until shutdown and start it again if it ever fails."""
 
-    def _start_background_task(
-        self,
-        awaitable: Coroutine[Any, Any, Any],
-        name: str,
-    ) -> None:
-        self.control._start_background_task(awaitable, name)
+        async def keep_running() -> None:
+            while self._running:
+                try:
+                    await work()
+                    return
+                except Exception as exc:
+                    logger.warning("%s failed, starting again: %r", name, exc)
+                await self._pause(1.0)
+
+        self._loops.append(asyncio.create_task(keep_running(), name=name))
+
+    async def _pause(self, seconds: float) -> None:
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._stopping.wait(), max(0.0, seconds))
 
     def _get_session(self) -> aiohttp.ClientSession:
-        return self.lifecycle._get_session()
+        if self._http_session is None or self._http_session.closed:
+            self._http_session = aiohttp.ClientSession(
+                timeout=aiohttp.ClientTimeout(total=None, connect=10, sock_read=30)
+            )
+        return self._http_session
 
-    def _get_safety_controller(self) -> SafetyController:
-        return self.control._get_safety_controller()
+    # --- Signing in --------------------------------------------------------------------
 
-    def _get_uptime_sec(self) -> int | None:
-        return self.operations._get_uptime_sec()
+    async def _claim(self) -> bool:
+        """Sign in with the claim token. Also used when the robot login has expired."""
 
-    def _media_required(self) -> bool:
-        return self.lifecycle._media_required()
+        result = await self._authenticator.claim()
+        if isinstance(result, AuthFailure):
+            rejected = result.code == "token_rejected"
+            if rejected:
+                # Nothing of this robot may stay online with a withdrawn token.
+                if self._media_task is not None:
+                    self._media_task.cancel()
+                self._claim_retry_sec = TOKEN_REJECTED_RETRY_SEC
+            else:
+                self._claim_retry_sec = min(
+                    max(self._claim_retry_sec * 2, MIN_RETRY_SEC), MAX_RETRY_SEC
+                )
+            if result.detail != self._last_claim_problem:
+                self._last_claim_problem = result.detail
+                logger.error("%s", result.detail)
+                notify_systemd(f"STATUS={result.detail}")
+            return False
 
-    def _media_operational(self) -> bool:
-        return self.lifecycle._media_operational()
+        self._last_claim_problem = None
+        self._claim_retry_sec = 0.0
+        self._robot_id = result.robot_id
+        self.robot_auth_token = result.robot_auth_token
+        self._livekit_url = result.livekit_url
+        self._livekit_token = result.token
+        if result.stream is not None:
+            self._apply_stream_policy(result.stream)
+        return True
 
-    def _uses_direct_livekit_publisher(self) -> bool:
-        return self.media._uses_direct_livekit_publisher()
+    async def _refresh_login(self) -> float | None:
+        return None if await self._claim() else self._claim_retry_sec
 
-    def _total_camera_frames(self) -> int:
-        return self.media._total_camera_frames()
+    # --- Control connection ------------------------------------------------------------
 
-    def _default_target_bitrate_kbps(self, runtime: CameraRuntime | None = None) -> int:
-        return self.media._default_target_bitrate_kbps(runtime)
+    async def _on_control_connected(self, reason: str) -> None:
+        notify_systemd("STATUS=Connected")
+        run_in_background(self.api.report(), "Report")
+        self._send_telemetry_soon()
 
-    def _resolve_target_bitrate_kbps(
-        self,
-        *,
-        remote: int | None,
-        configured: int | None,
-        default: int,
-    ) -> int:
-        return self.media._resolve_target_bitrate_kbps(
-            remote=remote,
-            configured=configured,
-            default=default,
+    async def _on_control_disconnected(self) -> None:
+        notify_systemd("STATUS=Connection lost, reconnecting")
+        self.control_disconnects += 1
+        await self.control.stop()
+
+    def _send_telemetry_soon(self) -> None:
+        run_in_background(self.api.send_telemetry(), "Telemetry")
+
+    # --- Actions from the dashboard ----------------------------------------------------
+
+    def on_actions(self, data: dict[str, Any]) -> None:
+        """Runs in the background so that a stop is never kept waiting."""
+
+        try:
+            payload = RemoteActionsPayload.model_validate(data)
+        except ValidationError as exc:
+            logger.warning("Ignored unreadable dashboard actions: %s", exc)
+            return
+        actions = []
+        for item in payload.actions:
+            try:
+                action = RemoteAction.model_validate(item)
+            except ValidationError:
+                logger.warning("Ignored an unreadable dashboard action")
+                continue
+            # The same action can arrive by WebSocket and by HTTP.
+            if action.id not in self._seen_action_ids:
+                self._seen_action_ids.append(action.id)
+                actions.append(action)
+        if payload.stream is not None or actions:
+            run_in_background(self._run_actions(payload.stream, actions), "Dashboard action")
+
+    async def _run_actions(self, stream: StreamPolicy | None, actions: list[RemoteAction]) -> None:
+        async with self._action_lock:
+            for action in actions:
+                logger.info("Dashboard action: %s", action.type)
+                try:
+                    await self._run_action(action)
+                except Exception as exc:
+                    logger.warning("Dashboard action %s failed: %s", action.type, exc)
+            if stream is not None:
+                self._apply_stream_policy(stream)
+
+    async def _run_action(self, action: RemoteAction) -> None:
+        if action.type == "restart_video":
+            self.media.restart()
+        elif action.type == "restart_control":
+            await self.control.restart_hardware()
+        elif action.type == "restart_chat":
+            await asyncio.to_thread(self.control.restart_speech)
+        elif action.type == "reset_safety":
+            await self.control.reset_emergency_stop()
+        elif action.type == "set_log_stream":
+            self.log_stream.enable(action.duration_sec or DEFAULT_LOG_STREAM_SEC)
+        else:
+            logger.info("This version does not know the action %s", action.type)
+
+    def _apply_stream_policy(self, stream: StreamPolicy) -> None:
+        self.media.set_policy(
+            stream.target_bitrate_kbps, (stream.active_camera_id or "").strip().lower()
         )
 
-    def _effective_target_bitrate_kbps(self) -> int:
-        return self.media._effective_target_bitrate_kbps()
+    # --- Video -------------------------------------------------------------------------
 
-    def _build_health_snapshot(self) -> dict[str, object]:
-        return self.lifecycle._build_health_snapshot()
+    async def _publish_media(self) -> None:
+        """Publish until the video connection ends. A missing camera does not end it."""
 
-    def _health_enabled(self) -> bool:
-        return self.lifecycle._health_enabled()
+        self._media_task = asyncio.create_task(
+            self.media.run(self._livekit_url, self._livekit_token), name="Video"
+        )
+        await asyncio.wait({self._media_task})
+        if not self._media_task.cancelled() and (error := self._media_task.exception()):
+            logger.warning("Video failed, starting again: %r", error)
 
-    def _health_host(self) -> str:
-        return self.lifecycle._health_host()
+    async def _watchdog_loop(self) -> None:
+        while True:
+            notify_systemd("WATCHDOG=1")
+            await asyncio.sleep(5)
 
-    def _health_port(self) -> int:
-        return self.lifecycle._health_port()
-
-    async def _authenticate(self) -> AuthResult | None:
-        return await self.operations._authenticate()
-
-    async def _actions_loop(self) -> None:
-        await self.operations._actions_loop()
-
-    async def _drain_outcome_outbox(self) -> None:
-        await self.control._drain_outcome_outbox()
-
-    async def _diagnostics_upload_loop(self) -> None:
-        await self.operations._diagnostics_upload_loop()
-
-    async def _heartbeat_loop(self) -> None:
-        await self.operations._heartbeat_loop()
-
-    async def _supervisor(self) -> None:
-        await self.operations._supervisor()
-
-    async def _tts_loop(self) -> None:
-        await self.control._tts_loop()
-
-    async def _hardware_command_loop(self) -> None:
-        await self.control._hardware_command_loop()
-
-    async def _start_all_cameras(self) -> None:
-        await self.media._start_all_cameras()
-
-    async def _sync_on_demand_cameras(self) -> None:
-        await self.media._sync_on_demand_cameras()
-
-    async def _stop_media_tasks(self) -> None:
-        await self.media._stop_media_tasks()
-
-    async def _restart_camera_pipeline(
-        self,
-        reason: str,
-        camera_id: str | None = None,
-    ) -> None:
-        await self.media._restart_camera_pipeline(reason, camera_id)
-
-    async def _trigger_hardware_stop(self, reason: str) -> bool:
-        return await self.control._trigger_hardware_stop(reason)
-
-    async def _perform_client_update(self, action_id: str | None = None) -> None:
-        await self.operations._perform_client_update(action_id)
-
-    async def _execute_action(self, action: dict[str, Any]) -> None:
-        await self.control._execute_action(action)
-
-    def _emit_remote_action_result(
-        self,
-        action_id: str,
-        state: Literal["accepted", "completed", "rejected", "failed"],
-        code: str,
-    ) -> None:
-        self.control._emit_remote_action_result(action_id, state, code)
-
-
-__all__ = [
-    "BotPartyClient",
-    "CameraRuntime",
-    "should_emit_runtime_log",
-]
+    async def _supervisor_loop(self) -> None:
+        while True:
+            await asyncio.sleep(1)
+            await self.control.retry_hardware()

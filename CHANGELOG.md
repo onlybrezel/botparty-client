@@ -1,49 +1,21 @@
 # Changelog
 
-This project follows Semantic Versioning and Keep a Changelog structure.
+## 0.3.0
 
-## [Unreleased]
+Everything got simpler. Run the install command from the README; it also replaces version 0.2 and keeps
+your token and settings.
 
-### Added
-
-- Durable command/action outcome outbox, explicit command lifecycle and observable remote-action
-  postconditions.
-- Offline hash-locked release bundle installation, native ARM OTA matrix, release evidence gates,
-  canary promotion and standardized HIL/soak reports.
-- First-frame readiness, latency SLO metrics, adapter behavior contracts, guided commissioning and
-  versioned platform/operator schemas.
-
-### Changed
-
-- Legacy configuration conversion is now an explicit offline `config migrate --output` command.
-  Runtime loading and backup restore reject retired formats with migration instructions after
-  the previously announced 2026-09-01 deadline. Review and migrate old configurations before
-  upgrading; existing files and motor pin mappings are preserved by the converter.
-- Production setup now uses one attested, version-bound installer that selects and verifies the
-  release bundle for the host architecture.
-- Runtime components now use explicit composition; command queues and remote actions own their
-  state behind focused services.
-- Operator diagnostics, runtime supervision and command dispatch now expose their major steps as
-  small, named flows while preserving their public ordering and outcomes.
-- Config export, schema generation and import share one atomic text-write path with cleanup on
-  failure.
-- Native executables are verified through fd-bound root-controlled trust anchors before every
-  probe or execution.
-- Offline installs pin their temporary pip frontend from the bundle and remove it from the
-  validated runtime environment before activation.
-- The camera overlay is drawn with OpenCV; the vision extra no longer installs Pillow.
-- TTS rate limiting no longer rescans every known sender for each message during a chat flood.
-- The declared release scope is media-only until a moving adapter has current, attested HIL
-  evidence.
-
-### Removed
-
-- Python 3.10 support and ARMv7 release bundles. New offline bundles target Python 3.12 on amd64
-  and arm64.
-- The `espeak_loop` alias and the unconditional diagnostics-on-HTTP-400 compatibility retry.
-- The unused `livekit-api` dependency and its otherwise unused protocol/JWT packages.
-- The obsolete source-tree start wrapper; installed services continue to use the transactional
-  service launcher.
+- One command installs and updates. If a new version does not start, the old one comes back by itself.
+- `botparty-robot setup` asks for the token, camera, motors, speaker and microphone, and tests each of them.
+- `botparty-robot check` says what is wrong and how to fix it. `botparty-robot report` saves a file for a bug
+  report. All other commands are gone.
+- The settings file is much shorter, and mistakes in it no longer stop the robot.
+- Video goes straight from the camera to the server with less delay. The separate streamer is no longer needed.
+- The usual L298N wiring with four pins works. So do sliders, your own buttons and reading the chat aloud.
+- Your own hardware needs only a `robot.py` with one function for each command.
+- Drivers for rarely used boards are now examples. Cozmo, Vector, NavQ and GoPiGo 2 are gone, and so are the
+  cloud voices.
+- A 64-bit system is required.
 
 ## [0.2.1] - 2026-08-09
 

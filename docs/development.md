@@ -1,0 +1,66 @@
+# Working on the client
+
+## Run it from the source code
+
+```bash
+sudo apt install python3-venv ffmpeg alsa-utils espeak-ng
+python3 -m venv .venv
+.venv/bin/pip install -e '.[dev]'
+.venv/bin/botparty-robot --config my-robot.yaml setup
+.venv/bin/botparty-robot --config my-robot.yaml
+```
+
+A server on your own computer needs `url: http://localhost:3001` and `allow_insecure: true` under `server:`.
+`BOTPARTY_LOG_LEVEL=DEBUG` shows more. `BOTPARTY_CONFIG`, `BOTPARTY_CLAIM_TOKEN` and `BOTPARTY_STATE_DIR` replace
+the settings file, the token and the state folder.
+
+`scripts/check.sh` runs all checks: formatting, lint, types, links in the docs and tests.
+
+## Where things are
+
+| File | Job |
+| --- | --- |
+| `config.py`, `config_file.py` | read and write the settings |
+| `client.py` | signs in, keeps the connection and starts everything else |
+| `control.py` | commands, the time limit for movements and the emergency stop |
+| `gateway.py`, `ws_protocol.py` | messages from and to the website |
+| `hardware/` | motor drivers |
+| `camera.py`, `audio.py`, `client_media.py` | camera and microphone, sent to the video server |
+| `speech.py` | reads the chat aloud |
+| `wizard.py`, `check.py`, `report.py` | the commands `setup`, `check` and `report` |
+| `devices.py` | finds cameras, ports and sound devices, controls the service |
+| `scripts/install.sh` | install, update and go back |
+
+A movement has to end by itself. The client stops the motors when no new command arrives for one second,
+when the connection is lost and on an emergency stop. Only an emergency stop stays until the owner allows
+driving again.
+
+## On the robot
+
+| Path | Content |
+| --- | --- |
+| `/etc/botparty` | `config.yaml` and `robot.py`; root writes, the service reads |
+| `/var/lib/botparty` | key of this device |
+| `/opt/botparty/VERSION` | one folder for each version; `current` and `previous` are links |
+
+The service runs as the user `botparty`. An update that does not keep running for 15 seconds is undone by
+the install script.
+
+## Release
+
+1. Set the version in `botparty_robot/__init__.py` and write its changes into `CHANGELOG.md`. To update the
+   dependencies, run `uv pip compile pyproject.toml --universal --generate-hashes -o requirements.txt`.
+2. Run `scripts/check.sh`.
+3. Run `scripts/release.sh`. It puts the wheel, `requirements.txt` and `install.sh` into `dist/`.
+4. Test on a Pi: copy `dist/` there, run `python3 -m http.server -d dist` and in a second terminal
+   `curl -fsSL localhost:8000/install.sh | sudo BOTPARTY_URL=http://localhost:8000 sh`. Drive, then go back
+   once with `--back`.
+5. Commit, then publish:
+
+   ```bash
+   git tag v0.3.0
+   git push origin main v0.3.0
+   gh release create v0.3.0 dist/* --generate-notes
+   ```
+
+The install command always fetches the newest release, so do not mark it as a prerelease.

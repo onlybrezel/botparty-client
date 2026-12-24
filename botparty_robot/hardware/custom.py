@@ -1,132 +1,137 @@
-"""Custom hardware adapter loader.
+"""Your own robot: every function in robot.py is a command.
 
-Loads the HardwareAdapter class from hardware_custom.py next to the configured file.
-
-To use:
-  1. Copy hardware_custom_example.py next to your config.yaml,
-     rename it to hardware_custom.py, and fill in your motor code.
-  2. Set hardware.type = "custom" in config.yaml.
-  3. Run: python -m botparty_robot --config /path/to/config.yaml
+def forward(robot): ...
+def speed(robot, value): ...
+def stop(robot): ...          # required
+def setup(robot): ...         # optional, runs once at the start
+def close(robot): ...         # optional, runs once at the end
 """
 
 from __future__ import annotations
 
+import importlib.util
+import inspect
 import logging
-import os
+import sys
+import traceback
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-from ..config import RobotConfig
-from ..device_state import DeviceStateError, read_configuration_file
-from .base import BaseHardware, HardwareCapabilities
-
-logger = logging.getLogger("botparty.hardware.custom")
-
-
-def _custom_search_paths(config_path: Path | None = None) -> list[Path]:
-    configured = config_path or Path(os.environ.get("BOTPARTY_CONFIG", "config.yaml")).expanduser()
-    return [
-        configured.resolve().parent / "hardware_custom.py",
-        Path(__file__).parent.parent.parent / "hardware_custom.py",
-    ]
+from ..config import EXAMPLES_URL, RobotConfig
+from ..safety import HardwareCommandCancelled
+from .base import BaseHardware, HardwareError
+from .common import canonical_command, normalize_command
 
 
-def _load_custom_module(config_path: Path | None = None) -> ModuleType:
-    search_paths = list(dict.fromkeys(_custom_search_paths(config_path)))
-    for path in search_paths:
-        if path.exists():
-            try:
-                source = read_configuration_file(path)
-            except DeviceStateError as exc:
-                raise ImportError(f"Custom hardware file is not trusted: {path}") from exc
-            name = "botparty_robot.hardware.hardware_custom"
-            module = ModuleType(name)
-            module.__file__ = str(path)
-            module.__name__ = name
-            module.__package__ = "botparty_robot.hardware"
-            exec(compile(source, str(path), "exec"), module.__dict__)
-            logger.info("Loaded custom hardware from: %s", path)
-            return module
+class Robot:
+    """The first argument of every function. Store your own things on it."""
 
-    searched = "\n  ".join(str(p) for p in search_paths)
-    raise FileNotFoundError(
-        "hardware_custom.py not found. Searched:\n  " + searched + "\n\n"
-        "Copy hardware_custom_example.py to hardware_custom.py "
-        "in the same directory as your config.yaml and fill in your motor code."
+    def __init__(self, options: dict[str, Any], log: logging.Logger, sleep: Any) -> None:
+        self.options = options  # everything under hardware: in config.yaml
+        self.log = log
+        self.sleep = sleep  # like time.sleep, but ends when the robot is stopped
+        self.context: dict[str, Any] = {}  # who sent the command
+
+    def __getattr__(self, name: str) -> Any:
+        raise AttributeError(f"robot.{name} is not set. Set it in setup(robot).")
+
+
+def _takes_value(function: Callable[..., Any]) -> bool:
+    kinds = [parameter.kind for parameter in inspect.signature(function).parameters.values()]
+    positional = {inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD}
+    return (
+        inspect.Parameter.VAR_POSITIONAL in kinds or sum(kind in positional for kind in kinds) > 1
     )
 
 
 class HardwareAdapter(BaseHardware):
     profile_name = "custom"
-    description = "Load HardwareAdapter from hardware_custom.py next to the config file"
-    safe_stop_capable = False
 
     def __init__(self, config: RobotConfig) -> None:
         super().__init__(config)
-        module = _load_custom_module(config._source_path)
-        if not hasattr(module, "HardwareAdapter"):
-            raise AttributeError(
-                "hardware_custom.py must define a class named HardwareAdapter. "
-                "See hardware_custom_example.py for the expected structure."
+        folder = config.path.parent if config.path else Path.cwd()
+        self.file = folder / Path(self.options.get("file", "robot.py")).expanduser()
+        self.robot = Robot(self.options, self.log, self.sleep)
+        module = self._load()
+        self.functions = {
+            normalize_command(name): function
+            for name, function in vars(module).items()
+            if inspect.isfunction(function)
+            and function.__module__ == module.__name__
+            and not name.startswith("_")
+        }
+        self.setup_function = self.functions.pop("setup", None)
+        self.close_function = self.functions.pop("close", None)
+        if "stop" not in self.functions:
+            raise HardwareError(f"{self.file.name} needs a function stop(robot).")
+
+    def _load(self) -> ModuleType:
+        if not self.file.is_file():
+            old = self.file.with_name("hardware_custom.py")
+            hint = (
+                "hardware_custom.py is no longer used: make each command a function in robot.py. "
+                if old.is_file()
+                else ""
             )
-        self.inner = module.HardwareAdapter(config)
+            raise HardwareError(f"Cannot find {self.file}. {hint}Examples: {EXAMPLES_URL}")
+        spec = importlib.util.spec_from_file_location("botparty_custom_robot", self.file)
+        if spec is None or spec.loader is None:
+            raise HardwareError(f"{self.file.name} must be a Python file ending in .py.")
+        module = importlib.util.module_from_spec(spec)
+        folder = str(self.file.parent)  # robot.py can import other files next to it
+        if folder not in sys.path:
+            sys.path.append(folder)
+        self._guard(spec.loader.exec_module, module)
+        return module
 
-    def setup(self) -> None:
-        if isinstance(self.inner, BaseHardware):
-            self.inner.start()
-            return
-        setup = getattr(self.inner, "setup", None)
-        if callable(setup):
-            setup()
+    def _guard(self, function: Callable[..., Any], *arguments: Any) -> None:
+        """Run code from robot.py and say in which line it failed."""
+        name = self.file.name
+        try:
+            function(*arguments)
+        except (HardwareCommandCancelled, HardwareError):
+            raise
+        except ModuleNotFoundError as exc:
+            raise HardwareError(
+                f'{name} needs the Python library "{exc.name}", which is not installed. '
+                f"The first lines of the file or its documentation say how to install it."
+            ) from exc
+        except SyntaxError as exc:
+            raise HardwareError(f"{name} line {exc.lineno}: {exc.msg}") from exc
+        except Exception as exc:
+            lines = [
+                frame.lineno
+                for frame in traceback.extract_tb(exc.__traceback__)
+                if frame.filename == str(self.file)
+            ]
+            where = f" line {lines[-1]}" if lines else ""
+            raise HardwareError(f"{name}{where}: {type(exc).__name__}: {exc}") from exc
 
-    def on_command(self, command: str, value: Any = None) -> None:
-        permit = self.current_command_permit()
-        if isinstance(self.inner, BaseHardware) and permit is not None:
-            self.inner.execute(permit, command, value, self.command_context)
-            return
-        self.inner.on_command(command, value)
-
-    def supports_command(self, command: str) -> bool:
-        if isinstance(self.inner, BaseHardware):
-            return self.inner.supports_command(command)
-        supported = getattr(self.inner, "supported_commands", ())
-        return command.strip().lower() in {str(value).strip().lower() for value in supported}
-
-    def is_motion_command(self, command: str) -> bool:
-        if isinstance(self.inner, BaseHardware):
-            return self.inner.is_motion_command(command)
-        moving = getattr(self.inner, "motion_commands", ())
-        return command.strip().lower() in {str(value).strip().lower() for value in moving}
-
-    def capabilities(self) -> HardwareCapabilities:
-        if isinstance(self.inner, BaseHardware):
-            capabilities = self.inner.capabilities()
-            return type(capabilities)(
-                commands=capabilities.commands,
-                motion_commands=capabilities.motion_commands,
-                safe_stop=bool(type(self.inner).__dict__.get("verified_safety_contract", False)),
-                close=capabilities.close,
-                support_level="experimental",
-            )
-        capabilities = super().capabilities()
-        return type(capabilities)(
-            commands=capabilities.commands,
-            motion_commands=capabilities.motion_commands,
-            safe_stop=False,
-            close=callable(getattr(self.inner, "close", None)),
-            support_level="experimental",
+    def _find(self, command: str) -> Callable[..., Any] | None:
+        return self.functions.get(normalize_command(command)) or self.functions.get(
+            canonical_command(command)
         )
 
+    def setup(self) -> None:
+        if self.setup_function is not None:
+            self._guard(self.setup_function, self.robot)
+
+    def supports_command(self, command: str) -> bool:
+        return self._find(command) is not None
+
+    def on_command(self, command: str, value: Any = None) -> None:
+        function = self._find(command)
+        if function is None:
+            raise ValueError(f"unsupported hardware command: {command}")
+        self.robot.context = self.context
+        self._guard(function, self.robot, *([value] if _takes_value(function) else []))
+
     def emergency_stop(self) -> None:
-        self.inner.emergency_stop()
+        stop = self.functions["stop"]
+        self._guard(stop, self.robot, *([None] if _takes_value(stop) else []))
 
-    def reset_stop(self) -> None:
-        reset = getattr(self.inner, "reset_stop", None)
-        if callable(reset):
-            reset()
-
-    def _close_resources(self) -> None:
-        close = getattr(self.inner, "close", None)
-        if callable(close):
-            close()
+    def release(self) -> None:
+        if self.close_function is not None:
+            self._guard(self.close_function, self.robot)

@@ -1,655 +1,449 @@
-"""Camera pipeline for BotParty robot client."""
+"""Finds a camera and turns its picture into H.264 frames with ffmpeg."""
+
+from __future__ import annotations
 
 import asyncio
-import concurrent.futures
 import contextlib
+import fcntl
 import logging
+import os
 import re
-import threading
+import shutil
+import struct
 import time
-from collections.abc import Callable
-from typing import Any
+from collections.abc import AsyncGenerator, Collection
+from pathlib import Path
+from typing import TYPE_CHECKING
 
-from livekit import rtc
+from .process_group import run_program, spawn_pipeline, stop_process
+from .redaction import redact_text
 
-from .config import RobotConfig
-from .process_group import terminate_async_process
-from .video.base import BaseVideoProfile, MediaProcess
+if TYPE_CHECKING:
+    from .config import CameraConfig
 
 logger = logging.getLogger("botparty.camera")
 
-CAMERA_BACKEND_MAP = {
-    "auto": None,
-    "any": None,
-    "v4l2": "CAP_V4L2",
-    "ffmpeg": "CAP_FFMPEG",
-}
+NO_PICTURE_SECONDS = 10.0
+OUTPUT_BUFFER_BYTES = 1 << 20  # several seconds, so that the encoder never waits for us
+MAX_WAITING_SECONDS = 0.2  # older pictures are skipped
+MAX_KEYFRAME_GAP_SECONDS = 3.0
+# Camera chips and codecs of the board. ffmpeg cannot read a picture from them.
+_NOT_A_CAMERA = ("bcm2835", "unicam", "rp1", "pisp", "rpi-hevc", "rpivid", "hantro", "rkvdec")
+_FFMPEG_NOISE = re.compile(
+    r"^(Conversion failed|Exiting normally|Last message repeated|Error opening input|"
+    r"Error opening output|Nothing was written|Terminating thread|Task finished|"
+    r"Error sending frames|Could not open encoder before EOF|deprecated pixel format)",
+    re.IGNORECASE,
+)
+_working_encoders: dict[str, bool] = {}
 
 
-class _OpenCVCaptureWorker:
-    """Own one OpenCV capture and bridge its blocking reads into asyncio."""
+class CameraError(Exception):
+    """The camera gives no picture. The text is meant for the user."""
 
-    def __init__(self, cap: Any, *, warmup_frames: int, camera_id: str) -> None:
-        self._cap = cap
-        self._warmup_frames = warmup_frames
-        self._loop = asyncio.get_running_loop()
-        self._frames: asyncio.Queue[tuple[bool, Any]] = asyncio.Queue(maxsize=1)
-        self._stop = threading.Event()
-        self._finished = asyncio.Event()
-        self._thread = threading.Thread(
-            target=self._run,
-            name=f"botparty-camera-{camera_id}",
-            daemon=True,
-        )
 
-    def start(self) -> None:
-        self._thread.start()
+def list_cameras() -> list[tuple[str, str]]:
+    """Every USB or V4L2 camera as (stable device path, name)."""
+    names = [str(path) for path in sorted(Path("/dev/v4l/by-id").glob("*"))]
+    numbered = [path for path in Path("/dev").glob("video*") if path.name[5:].isdigit()]
+    names += [str(path) for path in sorted(numbered, key=lambda path: int(path.name[5:]))]
+    cameras: dict[str, tuple[str, str]] = {}
+    for device in names:
+        real = os.path.realpath(device)
+        if real not in cameras and (name := _camera_name(device)) is not None:
+            cameras[real] = (device, name)
+    return list(cameras.values())
 
-    def _mark_finished(self) -> None:
-        self._finished.set()
 
-    def _publish(self, result: tuple[bool, Any]) -> bool:
+def _camera_name(device: str) -> str | None:
+    """Ask the driver for the name. None if this device takes no pictures."""
+    answer = bytearray(104)  # struct v4l2_capability
+    try:
+        descriptor = os.open(device, os.O_RDWR | os.O_NONBLOCK)
         try:
-            delivery = asyncio.run_coroutine_threadsafe(self._frames.put(result), self._loop)
-        except RuntimeError:
-            return False
-        while not self._stop.is_set():
-            try:
-                delivery.result(timeout=0.2)
-                return True
-            except concurrent.futures.TimeoutError:
-                continue
-            except (concurrent.futures.CancelledError, RuntimeError):
-                return False
-        delivery.cancel()
+            fcntl.ioctl(descriptor, 0x80685600, answer)  # VIDIOC_QUERYCAP
+        finally:
+            os.close(descriptor)
+    except PermissionError:
+        return Path(device).name  # exists; opening it gives the right message later
+    except OSError:
+        return None
+    driver, card = answer[:16].split(b"\0")[0], answer[16:48].split(b"\0")[0]
+    all_flags, own_flags = struct.unpack_from("II", answer, 84)
+    flags = own_flags if all_flags & 0x80000000 else all_flags
+    captures = flags & 0x1001  # single or multi planar capture
+    both_ways = flags & 0xC000  # a codec, not a camera
+    if not captures or both_ways or driver.decode(errors="replace").startswith(_NOT_A_CAMERA):
+        return None
+    # Webcams repeat their name: "HD Webcam C270: HD Webcam C270"
+    name = card.decode("utf-8", errors="replace").split(":")[0].strip()
+    return name or Path(device).name
+
+
+def has_pi_camera() -> bool:
+    """True if a ribbon cable camera answers."""
+    tool = shutil.which("rpicam-hello") or shutil.which("libcamera-hello")
+    if tool is None:
         return False
-
-    def _run(self) -> None:
-        try:
-            for _ in range(self._warmup_frames):
-                if self._stop.is_set():
-                    return
-                self._cap.read()
-            while not self._stop.is_set():
-                result = self._cap.read()
-                if not self._publish(result):
-                    return
-        finally:
-            with contextlib.suppress(Exception):
-                self._cap.release()
-            with contextlib.suppress(RuntimeError):
-                self._loop.call_soon_threadsafe(self._mark_finished)
-
-    async def read(self) -> tuple[bool, Any]:
-        return await self._frames.get()
-
-    async def close(self) -> None:
-        self._stop.set()
-        try:
-            await asyncio.wait_for(self._finished.wait(), timeout=1.2)
-        except asyncio.TimeoutError:
-            # Some V4L2/OpenCV backends wake a blocked read only when the descriptor closes.
-            with contextlib.suppress(Exception):
-                self._cap.release()
-            try:
-                await asyncio.wait_for(self._finished.wait(), timeout=0.5)
-            except asyncio.TimeoutError as exc:
-                raise RuntimeError("camera capture owner did not stop within deadline") from exc
-        self._thread.join(timeout=0.1)
-        if self._thread.is_alive():
-            raise RuntimeError("camera capture owner remained alive after release")
+    result = run_program(tool, "--list-cameras", timeout=10)
+    return re.search(r"^\s*0 : ", result.stdout + result.stderr, re.MULTILINE) is not None
 
 
-class CameraManager:
-    """Manages camera capture and publishing to a LiveKit room."""
-
-    def __init__(
-        self,
-        config: RobotConfig,
-        video_profile: BaseVideoProfile,
-        *,
-        track_name: str = "camera",
-        audio_enabled: bool = True,
-        camera_id: str = "front",
-    ) -> None:
-        self.config = config
-        self.video_profile = video_profile
-        self.track_name = track_name
-        self.audio_enabled = audio_enabled
-        self.camera_id = camera_id
-        self._frame_count = 0
-        self._video_track_published = False
-        self._audio_task: asyncio.Task[None] | None = None
-
-    @property
-    def frame_count(self) -> int:
-        return self._frame_count
-
-    @property
-    def video_track_published(self) -> bool:
-        return self._video_track_published
-
-    @property
-    def audio_task(self) -> asyncio.Task[None] | None:
-        return self._audio_task
-
-    async def run(
-        self,
-        room: rtc.Room | None,
-        target_bitrate_kbps: int | None,
-        running_fn: Callable[[], bool],
-        connected_fn: Callable[[], bool],
-    ) -> None:
-        """Full camera pipeline. Designed to run as an asyncio.Task."""
-        if room is None:
-            raise RuntimeError("LiveKit room is required for the camera publisher")
-        cap = None
-        capture_handed_off = False
-        self._video_track_published = False
-        try:
-            mode = self._pipeline_mode()
-            if mode == "none":
-                logger.info("Camera disabled by profile: %s", self.config.video.type)
-                await self.video_profile.run_disabled(running_fn)
-                return
-
-            if mode in {"ffmpeg", "sdk"}:
-                frame_width = self.config.camera.width
-                frame_height = self.config.camera.height
-                camera_fps = float(self.config.camera.fps)
-            else:
-                cap, frame_width, frame_height, camera_fps = self._open_camera()
-
-            source = rtc.VideoSource(frame_width, frame_height)
-            track = rtc.LocalVideoTrack.create_video_track(self.track_name, source)
-            publish_options = rtc.TrackPublishOptions(source=rtc.TrackSource.SOURCE_CAMERA)
-
-            if target_bitrate_kbps:
-                try:
-                    publish_options.video_encoding.CopyFrom(
-                        rtc.VideoEncoding(
-                            max_bitrate=target_bitrate_kbps * 1000,
-                            max_framerate=round(camera_fps),
-                        )
-                    )
-                    logger.info("Applying target bitrate: %d kbps", target_bitrate_kbps)
-                except Exception:
-                    logger.warning(
-                        "Current LiveKit SDK does not expose publish bitrate controls; "
-                        "using default encoder settings"
-                    )
-
-            await room.local_participant.publish_track(track, publish_options)
-            self._video_track_published = True
-            logger.info("Camera track published: id=%s track=%s", self.camera_id, self.track_name)
-
-            if self.audio_enabled and self.video_profile.has_audio():
-                self._audio_task = asyncio.create_task(
-                    self.video_profile.start_audio(rtc, room, running_fn)
-                )
-
-            if mode == "ffmpeg":
-                await self._loop_ffmpeg(
-                    source, frame_width, frame_height, camera_fps, running_fn, connected_fn
-                )
-            elif mode == "sdk":
-                await self.video_profile.capture_sdk_frames(
-                    rtc, source, running_fn, lambda: self._inc_frame()
-                )
-            else:
-                capture_handed_off = True
-                await self._loop_cv2(
-                    cap, source, frame_width, frame_height, camera_fps, running_fn, connected_fn
-                )
-
-        except asyncio.CancelledError:
-            pass
-        except Exception as e:
-            logger.error("Camera pipeline error: %s", e)
-            raise
-        finally:
-            self._video_track_published = False
-            if cap is not None and not capture_handed_off:
-                cap.release()
-                logger.info("Camera released")
-            if self._audio_task is not None and not self._audio_task.done():
-                self._audio_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await self._audio_task
-                self._audio_task = None
-
-    def restart_audio(self, room: rtc.Room, running_fn: Callable[[], bool]) -> asyncio.Task[None]:
-        """(Re)start the audio task and return it. Caller is responsible for storing the ref."""
-        task = asyncio.create_task(self.video_profile.start_audio(rtc, room, running_fn))
-        self._audio_task = task
-        return task
-
-    # ------------------------------------------------------------------
-    # Internal helpers
-    # ------------------------------------------------------------------
-
-    def _inc_frame(self) -> None:
-        self._frame_count += 1
-
-    def _pipeline_mode(self) -> str:
-        return str(self.video_profile.capture_mode()).strip().lower()
-
-    def _open_camera(self) -> tuple[Any, int, int, float]:
-        import cv2
-
-        device = self._resolve_device()
-        backend_flag = self._resolve_backend(cv2)
-        cap = (
-            cv2.VideoCapture(device, backend_flag)
-            if backend_flag is not None
-            else cv2.VideoCapture(device)
-        )
-        if not cap.isOpened():
-            raise RuntimeError(f"Could not open camera: {self.config.camera.device}")
-
-        self._configure_capture(cap, cv2)
-
-        frame_width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)) or self.config.camera.width
-        frame_height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)) or self.config.camera.height
-        camera_fps = cap.get(cv2.CAP_PROP_FPS)
-        if not camera_fps or camera_fps < 1:
-            camera_fps = float(self.config.camera.fps)
-
-        backend_name = "default"
-        with contextlib.suppress(Exception):
-            backend_name = cap.getBackendName() or backend_name
-
-        logger.info(
-            "Camera opened: device=%s backend=%s resolution=%dx%d fps=%.1f requested=%dx%d@%dfps",
-            self.config.camera.device,
-            backend_name,
-            frame_width,
-            frame_height,
-            camera_fps,
-            self.config.camera.width,
-            self.config.camera.height,
-            self.config.camera.fps,
-        )
-        return cap, frame_width, frame_height, float(camera_fps)
-
-    def _resolve_device(self) -> str | int:
-        device = self.config.camera.device
-        if isinstance(device, int):
-            return device
-        device = str(device).strip()
-        if device.isdigit():
-            return int(device)
-        match = re.fullmatch(r"/dev/video(\d+)", device)
-        if match:
-            return int(match.group(1))
+def find_camera(device: str, taken: Collection[str] = ()) -> str:
+    """Turn the setting into a device path, "pi" or "test"."""
+    if device in {"pi", "test"}:
         return device
+    if device != "auto":
+        if os.path.exists(device):
+            return device
+        found = ", ".join(f"{path} ({name})" for path, name in list_cameras())
+        raise CameraError(f"No camera at {device}." + (f" Found: {found}." if found else ""))
+    used = {os.path.realpath(path) for path in taken}
+    for path, _name in list_cameras():
+        if os.path.realpath(path) not in used:
+            return path
+    if "pi" not in taken and has_pi_camera():
+        return "pi"
+    raise CameraError("No camera found. Check the cable.")
 
-    def _configure_capture(self, cap: Any, cv2: Any) -> None:
-        if self.config.camera.fourcc:
-            fourcc = self.config.camera.fourcc.strip().upper()
-            if len(fourcc) == 4:
-                with contextlib.suppress(Exception):
-                    cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*fourcc))
-        with contextlib.suppress(Exception):
-            cap.set(cv2.CAP_PROP_BUFFERSIZE, self.config.camera.buffer_size)
-        with contextlib.suppress(Exception):
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.config.camera.width)
-        with contextlib.suppress(Exception):
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.config.camera.height)
-        with contextlib.suppress(Exception):
-            cap.set(cv2.CAP_PROP_FPS, self.config.camera.fps)
-        for attribute in ("CAP_PROP_OPEN_TIMEOUT_MSEC", "CAP_PROP_READ_TIMEOUT_MSEC"):
-            timeout_property = getattr(cv2, attribute, None)
-            if timeout_property is not None:
-                with contextlib.suppress(Exception):
-                    cap.set(timeout_property, 1000)
 
-    def _resolve_backend(self, cv2: Any) -> Any | None:
-        attr = CAMERA_BACKEND_MAP.get(self.config.camera.backend.strip().lower())
-        if attr is None:
-            return None
-        return getattr(cv2, attr, None)
+def _camera_formats(device: str) -> dict[str, str]:
+    """The formats a camera offers, for example {"mjpeg": "640x480 1280x720"}."""
+    result = run_program(
+        *("ffmpeg", "-hide_banner", "-f", "v4l2", "-list_formats", "all", "-i", device), timeout=10
+    )
+    lines = re.findall(
+        r"(?:Raw|Compressed)\s*:\s*(\S+)\s*:.*?:\s*(\d.*|\{.*)$", result.stderr, re.M
+    )
+    return dict(lines)
 
-    def _update_adaptive_publish_rate(
-        self,
-        *,
-        now: float,
-        next_publish_at: float,
-        publish_interval: float,
-        lag_overruns: int,
-        effective_publish_fps: float,
-        min_publish_fps: float,
-        publish_fps: float,
-        stable_since: float,
-    ) -> tuple[float, float, int, float, float]:
-        lag = now - next_publish_at
-        if lag > publish_interval * 1.5:
-            lag_overruns += 1
-        elif lag_overruns > 0:
-            lag_overruns -= 1
 
-        if lag_overruns >= 8 and effective_publish_fps > min_publish_fps:
-            previous_fps = effective_publish_fps
-            effective_publish_fps = max(min_publish_fps, effective_publish_fps - 2.0)
-            publish_interval = 1.0 / effective_publish_fps
-            lag_overruns = 0
-            stable_since = now
-            logger.info(
-                "Adaptive performance cap: publish_fps %.1f -> %.1f for %s",
-                previous_fps,
-                effective_publish_fps,
-                self.camera_id,
-            )
-        elif (
-            effective_publish_fps < publish_fps
-            and now - stable_since >= 12.0
-            and lag <= publish_interval * 0.5
-        ):
-            previous_fps = effective_publish_fps
-            effective_publish_fps = min(publish_fps, effective_publish_fps + 1.0)
-            publish_interval = 1.0 / effective_publish_fps
-            stable_since = now
-            logger.info(
-                "Adaptive performance recovery: publish_fps %.1f -> %.1f for %s",
-                previous_fps,
-                effective_publish_fps,
-                self.camera_id,
-            )
+def _has_pi_encoder() -> bool:
+    """True on a Pi 4 and older. The Pi 5 has no H.264 hardware."""
+    for path in Path("/sys/class/video4linux").glob("*/name"):
+        with contextlib.suppress(OSError):
+            if path.read_text(encoding="utf-8").strip() == "bcm2835-codec-encode":
+                return True
+    return False
 
-        if lag > publish_interval * 2:
-            next_publish_at = now
 
-        return next_publish_at, publish_interval, lag_overruns, effective_publish_fps, stable_since
+def _is_pi_4() -> bool:
+    try:
+        model = Path("/proc/device-tree/model").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    return re.search(r"Raspberry Pi (Compute Module )?4", model) is not None
 
-    def _maybe_log_ffmpeg_runtime(
-        self,
-        *,
-        now: float,
-        report_started_at: float,
-        frames_since_report: int,
-        effective_publish_fps: float,
-        dropped_for_pacing: int,
-        frame_width: int,
-        frame_height: int,
-    ) -> tuple[float, int, int]:
-        elapsed = now - report_started_at
-        if elapsed < 10:
-            return report_started_at, frames_since_report, dropped_for_pacing
 
-        logger.info(
-            "Camera runtime: sent_fps=%.1f target_fps=%.1f dropped_pacing=%d resolution=%dx%d",
-            frames_since_report / elapsed,
-            effective_publish_fps,
-            dropped_for_pacing,
-            frame_width,
-            frame_height,
+def _encoder_works(encoder: str, size: str, fps: int) -> bool:
+    """Encode a few pictures: many boards list an encoder that they do not have."""
+    if encoder not in _working_encoders:
+        source = f"testsrc2=size={size}:rate={fps}"
+        command = ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", source]
+        command += ["-frames:v", "10", "-pix_fmt", "yuv420p", "-c:v", encoder, "-f", "null", "-"]
+        _working_encoders[encoder] = run_program(*command, timeout=10).returncode == 0
+    return _working_encoders[encoder]
+
+
+class CameraStream:
+    """One camera. ``frames()`` runs until the picture stops or ``stop()`` is called."""
+
+    def __init__(self, settings: CameraConfig, taken: Collection[str] = ()) -> None:
+        self.settings = settings
+        self.device = settings.device
+        self.encoder = ""
+        self._taken = taken
+        self._encode_always = False  # the camera's own H.264 turned out to be unusable
+        self._process: asyncio.subprocess.Process | None = None
+        self._stopping = False
+
+    @property
+    def size(self) -> str:
+        return f"{self.settings.width}x{self.settings.height}"
+
+    def _choose(self) -> tuple[str, str]:
+        """Pick device, input format and encoder. Runs in a thread, it asks the hardware."""
+        if shutil.which("ffmpeg") is None:
+            raise CameraError("ffmpeg is not installed. Run: sudo apt install ffmpeg")
+        self.device = find_camera(self.settings.device, self._taken)
+        wanted = self.settings.encoder
+        if self.device == "pi" and wanted in {"auto", "copy"}:
+            fits = self.settings.width <= 1920 and self.settings.height <= 1088
+            return "", "rpicam" if fits and _has_pi_encoder() else "libx264"
+        input_format = {"MJPG": "mjpeg", "YUYV": "yuyv422", "H264": "h264"}.get(
+            self.settings.fourcc or "", ""
         )
-        return now, 0, 0
+        if self.device not in {"pi", "test"} and not input_format:
+            formats = _camera_formats(self.device)
+            own_h264 = self.size in formats.get("h264", "").split()
+            if wanted == "copy" or (wanted == "auto" and own_h264 and not self._encode_always):
+                return "h264", "copy"
+            input_format = "mjpeg" if "mjpeg" in formats else ""
+        if input_format == "h264" and wanted == "auto" and not self._encode_always:
+            return input_format, "copy"
+        if wanted != "auto":
+            return input_format, wanted
+        # ffmpeg keeps five pictures inside the Pi's encoder, that is 0.17 s. A Pi 4 is fast enough
+        # to encode 720p itself without this delay.
+        small = self.settings.width * self.settings.height <= 1280 * 720
+        if small and _is_pi_4():
+            return input_format, "libx264"
+        hardware = _encoder_works("h264_v4l2m2m", self.size, self.settings.fps)
+        return input_format, "h264_v4l2m2m" if hardware else "libx264"
 
-    async def _loop_ffmpeg(
-        self,
-        source: rtc.VideoSource,
-        frame_width: int,
-        frame_height: int,
-        camera_fps: float,
-        running_fn: Callable[[], bool],
-        connected_fn: Callable[[], bool],
-    ) -> None:
-        frame_bytes = frame_width * frame_height * 4
-        proc = None
-        frames_since_report = 0
-        report_started_at = time.monotonic()
-        stderr_task = None
-        reader_task = None
-        reader_error: Exception | None = None
-        dropped_for_pacing = 0
-        latest_frame: bytes | None = None
-        latest_frame_seq = 0
-        consumed_frame_seq = 0
-        frame_ready = asyncio.Event()
-        stream_ended = False
-        frames_since_yield = 0
+    def _commands(self, input_format: str, encoder: str, bitrate: int) -> list[list[str]]:
+        width, height = str(self.settings.width), str(self.settings.height)
+        fps = str(self.settings.fps)
+        commands = []
+        ffmpeg = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-fflags", "nobuffer"]
+        ffmpeg += ["-flags", "low_delay"]
+        if self.device == "test":
+            ffmpeg += ["-re", "-f", "lavfi", "-i", f"testsrc2=size={self.size}:rate={fps}"]
+        elif self.device == "pi":
+            tool = shutil.which("rpicam-vid") or shutil.which("libcamera-vid")
+            if tool is None:
+                raise CameraError("rpicam-vid is not installed. Run: sudo apt install rpicam-apps")
+            pi = [tool, "--verbose=0", "-t", "0", "--nopreview", "--flush", "-o", "-"]
+            pi += ["--width", width, "--height", height, "--framerate", fps]
+            if encoder == "rpicam":
+                pi += ["--codec", "h264", "--profile", "baseline", "--level", "4", "--inline"]
+                pi += ["--intra", fps, "--bitrate", f"{bitrate}kbps", "--save-pts", "/dev/stdout"]
+                return [pi]
+            # rpicam-vid could run libx264 itself, but holds frames back when writing to a pipe.
+            commands.append([*pi, "--codec", "yuv420"])
+            ffmpeg += ["-f", "rawvideo", "-pixel_format", "yuv420p", "-video_size", self.size]
+            ffmpeg += ["-framerate", fps, "-i", "pipe:0"]
+        else:
+            ffmpeg += ["-analyzeduration", "0", "-probesize", "32", "-f", "v4l2"]
+            ffmpeg += ["-thread_queue_size", "2"]
+            if input_format:
+                ffmpeg += ["-input_format", input_format]
+            ffmpeg += ["-video_size", self.size, "-framerate", fps, "-i", self.device]
+        ffmpeg += ["-an", "-fps_mode", "passthrough"]
+        if encoder == "copy":
+            ffmpeg += ["-c:v", "copy", "-bsf:v", f"setts=ts=N/({fps}*TB)"]
+        else:
+            filters = []
+            if self.device not in {"pi", "test"}:
+                # An encoder that is too slow would stay a second behind the camera: of pictures
+                # older than 0.3 s only every fourth is encoded.
+                ffmpeg.insert(1, "-copyts")
+                age = f"RTCTIME/1000000-{time.time() - time.monotonic():.3f}-T"
+                filters.append(f"setpts='if(between({age},0.3,5)*mod(N,4),0/0,PTS)'")
+                filters.append("select='not(isnan(pts))'")
+            fit = f"scale={width}:{height}:force_original_aspect_ratio=decrease:flags=fast_bilinear"
+            if self.device != "pi":
+                filters += [fit, f"pad={width}:{height}:-1:-1"]
+            # One tick per picture. The encoder takes the frame rate from it to spend the bitrate.
+            filters += [f"settb=1/{fps}", "setpts=N", "format=yuv420p"]
+            ffmpeg += ["-vf", ",".join(filters), "-c:v", encoder]
+            if encoder == "libx264":
+                ffmpeg += ["-preset", "ultrafast", "-tune", "zerolatency"]
+            rate = f"{bitrate}k"
+            # A quarter second of buffer keeps keyframes small enough to arrive without a hitch.
+            ffmpeg += ["-b:v", rate, "-maxrate", rate, "-bufsize", f"{bitrate // 4}k"]
+            ffmpeg += ["-g", fps, "-bf", "0"]
+        # AVI stores the length before each frame, so a frame is passed on as soon as it is ready.
+        ffmpeg += ["-flush_packets", "1", "-f", "avi", "pipe:1"]
+        commands.append(ffmpeg)
+        return commands
 
-        requested_publish_fps = float(self.video_profile.output_fps())
-        publish_fps = (
-            min(camera_fps, max(5.0, requested_publish_fps))
-            if camera_fps > 0
-            else max(5.0, requested_publish_fps)
-        )
-        effective_publish_fps = publish_fps
-        publish_interval = (
-            1.0 / effective_publish_fps
-            if effective_publish_fps > 0
-            else 1.0 / max(self.config.camera.fps, 1)
-        )
-        next_publish_at = time.monotonic()
-        lag_overruns = 0
-        stable_since = next_publish_at
-        min_publish_fps = max(8.0, publish_fps * 0.6)
-
+    async def frames(self, bitrate: int) -> AsyncGenerator[tuple[bytes, bool]]:
+        """Yield (H.264 frame, is keyframe), starting with a keyframe."""
+        self._stopping = False
+        input_format, self.encoder = await asyncio.to_thread(self._choose)
+        if self._stopping:
+            return
+        commands = self._commands(input_format, self.encoder, bitrate)
+        process = await spawn_pipeline(commands, OUTPUT_BUFFER_BYTES)
+        self._process = process
+        assert process.stdout is not None and process.stderr is not None
+        errors: list[str] = []
+        error_reader = asyncio.create_task(_collect_errors(process.stderr, errors))
+        failure = ""
+        count = 0
         try:
-            proc = await self.video_profile.spawn_ffmpeg_process()
-            logger.info(
-                "Camera opened via %s: device=%s resolution=%dx%d "
-                "fps=%.1f publish_fps=%.1f format=%s",
-                self.config.video.type,
-                self.config.camera.device,
-                frame_width,
-                frame_height,
-                camera_fps,
-                publish_fps,
-                (self.config.camera.fourcc or "auto").upper(),
-            )
+            async for frame in self._usable_frames(process.stdout, bitrate):
+                count += 1
+                yield frame
+        except TimeoutError:
+            failure = f"Camera {self.device} sends no picture."
+        finally:
+            await stop_process(process)
+            self._process = None
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(error_reader, 1)
+        if self._stopping:
+            return
+        if self.encoder == "h264_v4l2m2m" and self.settings.encoder == "auto" and not count:
+            _working_encoders[self.encoder] = False  # next time with libx264
+        raise CameraError(failure or explain(self.device, errors))
 
-            if publish_fps < camera_fps:
-                logger.info(
-                    "Performance cap active: camera_fps=%.1f publish_fps=%.1f for %s",
-                    camera_fps,
-                    publish_fps,
-                    self.camera_id,
-                )
+    async def _usable_frames(
+        self, stream: asyncio.StreamReader, bitrate: int
+    ) -> AsyncGenerator[tuple[bytes, bool]]:
+        split = PtsSplitter(self.settings.fps) if self.encoder == "rpicam" else split_avi
+        most_waiting = max(2, round(MAX_WAITING_SECONDS * self.settings.fps))
+        headers = b""
+        started = last_keyframe = time.monotonic()
+        received = 0
+        need_keyframe = True
+        buffer = bytearray()
+        while chunk := await _read(stream, NO_PICTURE_SECONDS):
+            buffer += chunk
+            waiting = split(buffer)
+            while len(waiting) > most_waiting and (chunk := await _read(stream, 0.01, b"")):
+                buffer += chunk  # we were held up: first see how much there is
+                waiting += split(buffer)
+            frames = []
+            for data in waiting:
+                kinds, picture_start = inspect_h264(data)
+                if 7 in kinds:
+                    headers = data[:picture_start]
+                elif 5 in kinds:
+                    data = headers + data  # viewers who join later need these too
+                if 5 in kinds:
+                    last_keyframe = time.monotonic()
+                if headers:
+                    frames.append((data, 5 in kinds))
+                received += len(data)
+            if self.encoder == "copy" and self.settings.encoder == "auto":
+                now = time.monotonic()
+                seconds = now - started
+                too_much = seconds > 5 and received * 8 / 1000 / seconds > bitrate * 1.5
+                if too_much or now - last_keyframe > MAX_KEYFRAME_GAP_SECONDS:
+                    logger.info("The H.264 of camera %s does not fit, encoding it", self.device)
+                    self._encode_always = True
+                    self.stop()
+                    return
+            if len(waiting) > most_waiting:
+                frames = _after_last_keyframe(frames)
+                need_keyframe = True
+                if len(frames) > most_waiting:
+                    frames = []  # still too old, the next keyframe comes within a second
+            for data, keyframe in frames:
+                if keyframe or not need_keyframe:
+                    need_keyframe = False
+                    yield data, keyframe
 
-            if proc.stderr is not None:
-                stderr_task = asyncio.create_task(self._drain_stderr(proc.stderr))
-            stdout = proc.stdout
-            if stdout is None:
-                raise RuntimeError("ffmpeg process has no stdout pipe")
+    def stop(self) -> None:
+        """End ``frames()`` without an error."""
+        self._stopping = True
+        if self._process is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(self._process.pid, 9)
 
-            async def read_frames() -> None:
-                nonlocal latest_frame, latest_frame_seq, reader_error, stream_ended
 
-                try:
-                    while True:
-                        frame = await stdout.readexactly(frame_bytes)
-                        latest_frame = frame
-                        latest_frame_seq += 1
-                        frame_ready.set()
-                except asyncio.IncompleteReadError as exc:
-                    if exc.partial:
-                        reader_error = RuntimeError(
-                            f"ffmpeg stream ended early ({len(exc.partial)} of {frame_bytes} bytes)"
-                        )
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    reader_error = exc
-                finally:
-                    stream_ended = True
-                    latest_frame = None
-                    frame_ready.set()
+async def _collect_errors(stream: asyncio.StreamReader, lines: list[str]) -> None:
+    while chunk := await stream.read(4096):
+        text = ("".join(lines) + chunk.decode("utf-8", errors="replace"))[-8192:]
+        lines[:] = text.splitlines(keepends=True)
 
-            reader_task = asyncio.create_task(read_frames())
 
-            while running_fn() and connected_fn():
-                if consumed_frame_seq == latest_frame_seq:
-                    frame_ready.clear()
-                    if consumed_frame_seq == latest_frame_seq and not stream_ended:
-                        await frame_ready.wait()
+async def _read(
+    stream: asyncio.StreamReader, seconds: float, otherwise: bytes | None = None
+) -> bytes:
+    """Everything that has arrived. After ``seconds`` give ``otherwise`` or raise TimeoutError."""
+    try:
+        async with asyncio.timeout(seconds):
+            return await stream.read(OUTPUT_BUFFER_BYTES)
+    except TimeoutError:
+        if otherwise is None:
+            raise
+        return otherwise
 
-                if consumed_frame_seq == latest_frame_seq and stream_ended:
+
+def _after_last_keyframe(frames: list[tuple[bytes, bool]]) -> list[tuple[bytes, bool]]:
+    keyframes = [index for index, (_data, keyframe) in enumerate(frames) if keyframe]
+    return frames[keyframes[-1] :] if keyframes else []
+
+
+def split_avi(buffer: bytearray) -> list[bytes]:
+    """Take the complete frames out of ffmpeg's endless AVI."""
+    frames = []
+    position = 0
+    if buffer.startswith(b"RIFF"):
+        position = buffer.find(b"movi") + 4
+        if position < 4:
+            return []
+    while len(buffer) >= position + 8:
+        size = int.from_bytes(buffer[position + 4 : position + 8], "little")
+        end = position + 8 + size + size % 2
+        if len(buffer) < end:
+            break
+        if size and buffer.startswith(b"00dc", position):
+            frames.append(bytes(buffer[position + 8 : position + 8 + size]))
+        position = end
+    del buffer[:position]
+    return frames
+
+
+class PtsSplitter:
+    """Take the complete frames out of rpicam-vid's output.
+
+    With ``--save-pts /dev/stdout`` a line like ``4033.333`` (milliseconds) follows each frame
+    at once, so the end of a frame is known without waiting for the next one.
+    """
+
+    _FIRST = b"# timecode format v2\n"
+    _END = re.compile(rb"\.\d{3}\n(?=\x00\x00\x00?\x01|\Z)")
+
+    def __init__(self, fps: int) -> None:
+        self._half_a_frame = 500 / fps
+        self._last = -1000.0
+
+    def __call__(self, buffer: bytearray) -> list[bytes]:
+        frames = []
+        position = 0
+        for match in self._END.finditer(buffer):
+            # The last bytes of the picture can look like digits. Time tells them apart.
+            start = match.start()
+            while start > position and buffer[start - 1 : start].isdigit():
+                start -= 1
+                milliseconds = float(buffer[start : match.end()])
+                if milliseconds >= self._last + self._half_a_frame:
                     break
+            else:
+                continue  # part of the picture
+            self._last = milliseconds
+            end = match.end()
+            if buffer.endswith(self._FIRST, position, start):
+                start -= len(self._FIRST)
+            if start > position:
+                frames.append(bytes(buffer[position:start]))
+            position = end
+        del buffer[:position]
+        return frames
 
-                frame = latest_frame
-                consumed_frame_seq = latest_frame_seq
-                if frame is None:
-                    if stream_ended:
-                        break
-                    continue
 
-                now = time.monotonic()
-                if now < next_publish_at:
-                    dropped_for_pacing += 1
-                    continue
+def inspect_h264(data: bytes) -> tuple[set[int], int]:
+    """The NAL types of a frame and where the picture itself starts."""
+    kinds: set[int] = set()
+    position = data.find(b"\0\0\1")
+    while 0 <= position < len(data) - 3:
+        kind = data[position + 3] & 31
+        kinds.add(kind)
+        if kind in {1, 5}:
+            start = position - 1 if position and data[position - 1] == 0 else position
+            return kinds, start
+        position = data.find(b"\0\0\1", position + 3)
+    return kinds, len(data)
 
-                (
-                    next_publish_at,
-                    publish_interval,
-                    lag_overruns,
-                    effective_publish_fps,
-                    stable_since,
-                ) = self._update_adaptive_publish_rate(
-                    now=now,
-                    next_publish_at=next_publish_at,
-                    publish_interval=publish_interval,
-                    lag_overruns=lag_overruns,
-                    effective_publish_fps=effective_publish_fps,
-                    min_publish_fps=min_publish_fps,
-                    publish_fps=publish_fps,
-                    stable_since=stable_since,
-                )
 
-                lk_frame = rtc.VideoFrame(
-                    frame_width, frame_height, rtc.VideoBufferType.RGBA, frame
-                )
-                source.capture_frame(lk_frame)
-                self._inc_frame()
-                frames_since_report += 1
-                frames_since_yield += 1
-                next_publish_at += publish_interval
-
-                if frames_since_yield >= 4:
-                    frames_since_yield = 0
-                    await asyncio.sleep(0)
-
-                report_started_at, frames_since_report, dropped_for_pacing = (
-                    self._maybe_log_ffmpeg_runtime(
-                        now=now,
-                        report_started_at=report_started_at,
-                        frames_since_report=frames_since_report,
-                        effective_publish_fps=effective_publish_fps,
-                        dropped_for_pacing=dropped_for_pacing,
-                        frame_width=frame_width,
-                        frame_height=frame_height,
-                    )
-                )
-
-            if reader_error is not None:
-                raise reader_error
-
-            if proc.returncode not in (None, 0):
-                raise RuntimeError(f"ffmpeg process exited with code {proc.returncode}")
-
-        except asyncio.IncompleteReadError as exc:
-            raise RuntimeError(
-                f"ffmpeg stream ended early ({len(exc.partial)} of {frame_bytes} bytes)"
-            ) from exc
-        except FileNotFoundError as exc:
-            raise RuntimeError(
-                "ffmpeg not found; install it or switch video.type to 'opencv'"
-            ) from exc
-        finally:
-            if reader_task is not None:
-                reader_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await reader_task
-            if proc is not None:
-                await asyncio.shield(self._shutdown_process(proc, "ffmpeg"))
-            if stderr_task is not None:
-                stderr_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await stderr_task
-
-    async def _shutdown_process(self, proc: MediaProcess, name: str) -> None:
-        if not await terminate_async_process(proc):
-            logger.error("%s process group could not be reaped after SIGKILL", name)
-
-    async def _drain_stderr(self, stderr: asyncio.StreamReader) -> None:
-        while True:
-            line = await stderr.readline()
-            if not line:
-                return
-            msg = line.decode("utf-8", errors="replace").strip()
-            if msg:
-                logger.warning("ffmpeg: %s", msg)
-
-    async def _loop_cv2(
-        self,
-        cap: Any,
-        source: rtc.VideoSource,
-        frame_width: int,
-        frame_height: int,
-        camera_fps: float,
-        running_fn: Callable[[], bool],
-        connected_fn: Callable[[], bool],
-    ) -> None:
-        try:
-            import cv2
-        except ImportError as exc:
-            raise RuntimeError("OpenCV not installed: pip install opencv-python-headless") from exc
-
-        interval = 1.0 / camera_fps if camera_fps > 0 else 1.0 / max(self.config.camera.fps, 1)
-        next_frame_at = time.monotonic()
-        consecutive_failures = 0
-        frames_since_report = 0
-        report_started_at = time.monotonic()
-        worker = _OpenCVCaptureWorker(
-            cap,
-            warmup_frames=self.config.camera.warmup_frames,
-            camera_id=self.camera_id,
-        )
-        worker.start()
-        try:
-            while running_fn() and connected_fn():
-                ret, frame = await worker.read()
-                if not ret:
-                    consecutive_failures += 1
-                    logger.warning("Camera read failure #%d", consecutive_failures)
-                    if consecutive_failures >= 30:
-                        logger.error("Camera failed 30 times - aborting loop")
-                        break
-                    await asyncio.sleep(0.1)
-                    continue
-
-                consecutive_failures = 0
-                frame_rgba = cv2.cvtColor(frame, cv2.COLOR_BGR2RGBA)
-                frame_rgba = self.video_profile.transform_rgba(
-                    frame_rgba, frame_width, frame_height
-                )
-                lk_frame = rtc.VideoFrame(
-                    frame_width, frame_height, rtc.VideoBufferType.RGBA, frame_rgba.tobytes()
-                )
-                source.capture_frame(lk_frame)
-                self._inc_frame()
-                frames_since_report += 1
-
-                now = time.monotonic()
-                elapsed = now - report_started_at
-                if elapsed >= 10:
-                    logger.info(
-                        "Camera runtime: sent_fps=%.1f target_fps=%.1f resolution=%dx%d",
-                        frames_since_report / elapsed,
-                        camera_fps,
-                        frame_width,
-                        frame_height,
-                    )
-                    frames_since_report = 0
-                    report_started_at = now
-
-                next_frame_at += interval
-                sleep_for = next_frame_at - time.monotonic()
-                if sleep_for > 0:
-                    await asyncio.sleep(sleep_for)
-                else:
-                    next_frame_at = time.monotonic()
-        finally:
-            await asyncio.shield(worker.close())
+def explain(device: str, errors: list[str]) -> str:
+    """One plain sentence from ffmpeg's or rpicam-vid's output."""
+    text = "".join(errors)
+    camera = "The Pi camera" if device == "pi" else f"Camera {device}"
+    lowered = text.lower()
+    if "resource busy" in lowered or "in use by another process" in lowered:
+        return f"{camera} is in use by another program."
+    if "permission denied" in lowered:
+        return f"No permission for {device}. Add the robot's user to the group video."
+    if "no cameras available" in lowered:
+        return "No Pi camera found. Check the ribbon cable."
+    if "no such device" in lowered or "no such file" in lowered:
+        return f"{camera} was unplugged."
+    lines = [re.sub(r"^(\[[^\]]*\]\s*)+", "", line).strip() for line in text.splitlines()]
+    useful = [line for line in lines if line and not _FFMPEG_NOISE.match(line)]
+    detail = f" {redact_text(useful[-1])[:200]}" if useful else ""
+    return f"{camera} stopped.{detail}"
