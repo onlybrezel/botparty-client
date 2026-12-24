@@ -1,14 +1,14 @@
-"""Small async process-group primitive for multi-process media pipelines."""
+"""Starts and ends helper programs together with everything they start."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
 import os
+import shlex
 import signal
 import subprocess
 import threading
-from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -16,104 +16,34 @@ DEFAULT_CHILD_OUTPUT_LIMIT = 64 * 1024
 DEFAULT_CHILD_TERMINATE_TIMEOUT = 2.0
 
 
-class ManagedProcessGroup:
-    """Expose subprocess-like lifecycle methods for a set of child process groups."""
+async def spawn_pipeline(commands: list[list[str]]) -> asyncio.subprocess.Process:
+    """Start one command, or several joined by pipes, as one process group."""
 
-    def __init__(self, processes: Iterable[Any], *, stdout: Any = None) -> None:
-        self.processes = tuple(processes)
-        if not self.processes:
-            raise ValueError("a managed process group requires at least one process")
-        self.stdout = stdout
-        self.stderr = asyncio.StreamReader()
-        self._stderr_tasks = [
-            asyncio.create_task(self._forward_stderr(process))
-            for process in self.processes
-            if process.stderr is not None
-        ]
-        self._stderr_finalizer = asyncio.create_task(self._finish_stderr())
-
-    @property
-    def returncode(self) -> int | None:
-        codes = [process.returncode for process in self.processes]
-        completed = [code for code in codes if code is not None]
-        if not completed:
-            return None
-        nonzero = next((code for code in completed if code != 0), None)
-        return nonzero if nonzero is not None else 0
-
-    async def _forward_stderr(self, process: Any) -> None:
-        assert process.stderr is not None
-        while True:
-            line = await process.stderr.readline()
-            if not line:
-                return
-            self.stderr.feed_data(line)
-
-    async def _finish_stderr(self) -> None:
-        await asyncio.gather(*self._stderr_tasks, return_exceptions=True)
-        self.stderr.feed_eof()
-
-    def _signal(self, sig: signal.Signals) -> None:
-        for process in self.processes:
-            if process.returncode is not None:
-                continue
-            try:
-                os.killpg(process.pid, sig)
-            except (ProcessLookupError, PermissionError):
-                with contextlib.suppress(ProcessLookupError):
-                    process.send_signal(sig)
-
-    def terminate(self) -> None:
-        self._signal(signal.SIGTERM)
-
-    def kill(self) -> None:
-        self._signal(signal.SIGKILL)
-
-    async def wait(self) -> int:
-        codes = await asyncio.gather(*(process.wait() for process in self.processes))
-        await self._stderr_finalizer
-        nonzero = next((code for code in codes if code != 0), None)
-        return int(nonzero if nonzero is not None else 0)
+    arguments = commands[0]
+    if len(commands) > 1:
+        arguments = ["sh", "-c", " | ".join(shlex.join(command) for command in commands)]
+    return await asyncio.create_subprocess_exec(
+        *arguments,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env=credential_minimized_environment(),
+        start_new_session=True,
+    )
 
 
-async def terminate_async_process(
-    process: Any,
-    *,
-    terminate_timeout: float = 5.0,
-    kill_timeout: float = 2.0,
-) -> bool:
-    """Stop and reap one async subprocess session with TERM/KILL escalation."""
+async def stop_process(process: asyncio.subprocess.Process, grace: float = 1.0) -> None:
+    """End a process from ``spawn_pipeline`` and everything it started."""
 
-    if process.returncode is not None:
+    try:
         with contextlib.suppress(ProcessLookupError):
-            process.terminate()
-        await process.wait()
-        return True
-    process_id = getattr(process, "pid", None)
-    try:
-        if process_id is None:
-            raise ProcessLookupError
-        os.killpg(process_id, signal.SIGTERM)
-    except (ProcessLookupError, PermissionError):
+            os.killpg(process.pid, signal.SIGTERM)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(process.wait(), grace)
+    finally:
         with contextlib.suppress(ProcessLookupError):
-            process.terminate()
-    try:
-        await asyncio.wait_for(process.wait(), timeout=terminate_timeout)
-        return True
-    except asyncio.TimeoutError:
-        pass
-    try:
-        if process_id is None:
-            raise ProcessLookupError
-        os.killpg(process_id, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        with contextlib.suppress(ProcessLookupError):
-            process.kill()
-    try:
-        await asyncio.wait_for(process.wait(), timeout=kill_timeout)
-        return True
-    except asyncio.TimeoutError:
-        return False
+            os.killpg(process.pid, signal.SIGKILL)
+    await process.wait()
 
 
 def credential_minimized_environment(source: dict[str, str] | None = None) -> dict[str, str]:
