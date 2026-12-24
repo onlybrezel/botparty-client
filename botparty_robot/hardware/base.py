@@ -76,23 +76,13 @@ class BaseHardware:
     def is_motion_command(self, command: str) -> bool:
         return is_movement(command)
 
-    def apply_emergency_stop(self) -> None:
-        try:
-            self.emergency_stop()
-        except Exception as exc:
-            self.log.error("The motors could not be stopped: %s", exc)
-            raise
-
-    def reset_stop(self) -> None:
-        """Called when the owner allows driving again."""
-
     def close(self) -> None:
         with self._close_lock:
             if self._closed:
                 return
             self._closed = True
             try:
-                self.apply_emergency_stop()
+                self.emergency_stop()
             finally:
                 self.release()
 

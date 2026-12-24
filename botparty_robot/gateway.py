@@ -140,7 +140,6 @@ class GatewayConnection:
             self._connected = True
             self._just_signed_in = False
             connected_at = time.monotonic()
-            # The setup wizard waits for this line.
             logger.info("The robot is online")
             try:
                 reason, self._shutdown_reason = self._shutdown_reason, None

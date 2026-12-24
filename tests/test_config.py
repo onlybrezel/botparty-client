@@ -1,14 +1,10 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
 from botparty_robot.config import (
-    NO_TOKEN,
     ConfigError,
     RobotConfig,
-    check_config,
     load_config,
     parse_config,
 )
@@ -58,11 +54,7 @@ def test_a_token_is_all_a_camera_robot_needs(tmp_path):
     assert (config.microphone, config.hardware.type, config.tts.enabled) == ("off", "none", False)
     assert config.safety.max_run_time_ms == 1000
     assert TOKEN not in repr(config)
-    assert check_config(file) == []
-
-
-def test_example_file_only_misses_the_token():
-    assert check_config(Path(__file__).parent.parent / "config.example.yaml") == [NO_TOKEN]
+    assert config.problems == []
 
 
 @pytest.mark.parametrize("token", ["", "...", "PASTE_YOUR_CLAIM_TOKEN_HERE", None])
@@ -181,11 +173,14 @@ def test_plain_http_needs_an_explicit_setting():
 
 def test_file_mistakes_name_the_line(tmp_path):
     file = tmp_path / "config.yaml"
-    assert "No configuration at" in check_config(file)[0]
+    with pytest.raises(ConfigError, match="No configuration at"):
+        load_config(file)
     file.write_text("server:\n\tclaim_token: x\n")
-    assert check_config(file) == ["config.yaml line 2: use spaces, not tabs."]
+    with pytest.raises(ConfigError, match=r"^config.yaml line 2: use spaces, not tabs.$"):
+        load_config(file)
     file.write_text("server:\n  claim_token: x\n camera: 1\n")
-    assert check_config(file)[0].startswith("config.yaml line 3: ")
+    with pytest.raises(ConfigError, match=r"^config.yaml line 3: "):
+        load_config(file)
 
 
 def test_environment_overrides(monkeypatch, tmp_path):

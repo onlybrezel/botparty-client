@@ -1,13 +1,5 @@
 # Build your first robot
 
-1. [What you need](#what-you-need)
-2. [Wire the motors](#wire-the-motors)
-3. [Create the robot on the website](#create-the-robot-on-the-website)
-4. [Install](#install)
-5. [Test with the wheels up](#test-with-the-wheels-up)
-6. [Drive](#drive)
-7. [If something fails](#if-something-fails)
-
 ## What you need
 
 - A Raspberry Pi 3, 4, 5 or Zero 2 W.
@@ -43,19 +35,25 @@ Leave the two jumpers on ENA and ENB in place.
 Do not connect the 5V terminal of the L298N to the Pi. With four motors, connect both motors of a
 side to the same two terminals.
 
-You can use other GPIO pins; setup asks for them. It does not matter if a motor runs the wrong way at
-first, because setup corrects that.
+Other GPIO pins work too; setup asks for them. If a motor runs the wrong way, setup corrects that.
 
 ### Arduino
 
-1. Wire the motor driver to the Arduino as the first lines of
-   [botparty.ino](../examples/arduino/botparty/botparty.ino) show.
-2. Open the sketch in the Arduino IDE and upload it.
-3. Connect the Arduino to the Pi with a USB **data** cable. Some cables only charge.
+This is for an Arduino Uno or Nano with an L298N. Remove the two jumpers on ENA and ENB.
+
+| L298N | connect to |
+| --- | --- |
+| ENA, IN1, IN2 | Arduino pins 5, 7, 8 |
+| ENB, IN3, IN4 | Arduino pins 6, 9, 10 |
+| GND | GND of the Arduino **and** minus of the motor battery |
+| 12V, OUT1 to OUT4 | as in the table above |
+
+1. Open [botparty.ino](../examples/arduino/botparty/botparty.ino) in the Arduino IDE and upload it.
+2. Connect the Arduino to the Pi with a USB **data** cable. Some cables only charge.
 
 The sketch receives one word per line, such as `forward` or `stop`, and stops the motors by itself when
 nothing arrives for a second. Your own buttons arrive the same way, so you can add them at the marked
-place.
+place. A sketch of your own should use `Serial.begin(115200)`.
 
 ### Adafruit Motor HAT
 
@@ -83,9 +81,11 @@ This takes a few minutes. Then the questions start:
 | --- | --- |
 | Claim token | Paste it and press Enter. You do not see it while you paste. |
 | Camera | Press Enter to take the camera it found. |
-| Motors | Pick how your motors are connected. |
-| Speaker | Pick a speaker if the robot should read the chat aloud. It says a test sentence. |
-| Microphone | Pick one if viewers should hear the surroundings of the robot. |
+| Motors | Pick how your motors are connected. With an L298N, press Enter if you used the pins above. |
+| Speaker | Pick one if the robot should read the chat aloud. It says a test sentence. |
+| Microphone | Pick one if viewers should hear what the robot hears. |
+
+Setup skips the speaker or microphone if there is none.
 
 Did you close the window too early? Run `sudo botparty-robot setup`. You can also run it at any later time
 to change something; it keeps what you do not change.

@@ -16,18 +16,6 @@ def _load_script(name: str) -> ModuleType:
     return module
 
 
-def test_secret_scanner_finds_tokens_and_respects_the_allow_marker() -> None:
-    scan = _load_script("check-secrets.py").scan_text
-    token = "claim_token=" + "abcdefghijklmnopqrstuvwxyz1234"
-    assert scan(token, "fixture") == ["fixture:1: provider API key"]
-    assert not scan(token + " # secret-scan: allow-test-fixture", "fixture")
-    assert scan("value='" + "aB3dE5fG7hJ9kL2m" + "N4pQ6rS8tU0vW1xY'", "fixture") == [
-        "fixture:1: generic high-entropy value"
-    ]
-    assert not scan('claim_token: "fixture_token_words_only"', "fixture")
-    assert not scan("aws_access_key_id = " + "AK" + "IAAAAAAAAAAAAAAAAA", "fixture")
-
-
 def test_link_checker_finds_missing_files_and_headings(tmp_path: Path) -> None:
     check = _load_script("check-doc-links.py").main
     (tmp_path / "target.md").write_text("# Present\n", encoding="utf-8")

@@ -25,7 +25,7 @@ class Robot:
         self.answers: dict[str, dict[str, Any]] = {}
         self.emergency_changes: list[bool] = []
         monkeypatch.setattr(control_module, "create_hardware", lambda _config: self.hardware)
-        monkeypatch.setattr(control_module, "create_tts_profile", lambda _config: self.speech)
+        monkeypatch.setattr(control_module, "Speech", lambda _config: self.speech)
         config = make_config()
         config.safety.max_run_time_ms = deadline_ms
         self.control = RobotControl(
@@ -192,7 +192,7 @@ def test_reset_does_not_cancel_a_new_emergency_stop(monkeypatch) -> None:
     async def scenario() -> None:
         async with Robot(monkeypatch) as robot:
             robot.control.on_emergency_stop()
-            original = robot.hardware.reset_stop
+            original = robot.hardware.emergency_stop
             loop = asyncio.get_running_loop()
 
             def press_again() -> None:
@@ -206,7 +206,7 @@ def test_reset_does_not_cancel_a_new_emergency_stop(monkeypatch) -> None:
                 assert pressed.wait(2)
                 original()
 
-            robot.hardware.reset_stop = press_again  # type: ignore[method-assign]
+            robot.hardware.emergency_stop = press_again  # type: ignore[method-assign]
             with pytest.raises(RuntimeError, match="pressed again"):
                 await robot.control.reset_emergency_stop()
             assert robot.control.safety.emergency
@@ -221,7 +221,7 @@ def test_failed_stop_blocks_driving_until_a_retry_works(monkeypatch) -> None:
             assert (await robot.do("stop"))["message"] == "stop_unconfirmed"
             assert (await robot.do("forward"))["message"] == "stopped"
             robot.hardware.stop_error = None
-            await robot.control.retry_failed_stop()
+            await robot.control.retry_hardware()
             assert not robot.control.stop_failed
             assert (await robot.do("forward"))["status"] == "ACK"
 
@@ -234,7 +234,7 @@ def test_hanging_stop_is_reported_and_blocks_commands_until_it_is_done(monkeypat
     async def scenario() -> None:
         async with Robot(monkeypatch) as robot:
             release = threading.Event()
-            robot.hardware.apply_emergency_stop = lambda: release.wait(5)  # type: ignore
+            robot.hardware.emergency_stop = lambda: release.wait(5)  # type: ignore
             assert (await robot.do("stop"))["message"] == "stop_unconfirmed"
             horn = robot.press("horn")
             await asyncio.sleep(0.05)
@@ -256,7 +256,7 @@ def test_failing_command_is_answered_and_the_next_one_runs(monkeypatch) -> None:
     asyncio.run(scenario())
 
 
-def test_broken_motor_driver_refuses_commands_and_can_be_restarted(monkeypatch) -> None:
+def test_motors_that_did_not_start_are_tried_again(monkeypatch) -> None:
     async def scenario() -> None:
         async with Robot(monkeypatch) as robot:
 
@@ -267,7 +267,8 @@ def test_broken_motor_driver_refuses_commands_and_can_be_restarted(monkeypatch) 
             await robot.control.restart_hardware()
             assert (await robot.do("forward"))["message"] == "unsupported_command"
             monkeypatch.setattr(control_module, "create_hardware", lambda _config: FakeHardware())
-            await robot.control.restart_hardware()
+            robot.control._next_hardware_try = 0.0
+            await robot.control.retry_hardware()
             assert (await robot.do("forward"))["status"] == "ACK"
 
     asyncio.run(scenario())

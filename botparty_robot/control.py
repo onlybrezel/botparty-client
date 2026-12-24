@@ -7,7 +7,6 @@ import time
 from collections.abc import Callable, Coroutine
 from typing import Any
 
-from . import settings
 from .client_state import QueuedHardwareCommand, logger, run_in_background
 from .command_queue import HardwareCommandQueue
 from .config import RobotConfig
@@ -16,12 +15,13 @@ from .hardware.base import BaseHardware
 from .hardware.common import MOTION_COMMANDS, canonical_command
 from .protocol import ControlAck, ControlCommand
 from .safety import HardwareCommandCancelled, SafetyController, SafetyLatchedError
-from .tts import create_tts_profile
+from .speech import Speech
 from .ws_protocol import WS_EVENTS
 
 MAX_QUEUE_AGE_SEC = 1.0
 STOP_TIMEOUT_SEC = 1.0
 CLOSE_TIMEOUT_SEC = 3.0
+HARDWARE_RETRY_SEC = 5.0
 MAX_WAITING_COMMANDS = 64
 MAX_WAITING_MESSAGES = 20
 
@@ -43,16 +43,6 @@ class MissingHardware(BaseHardware):
 
     def emergency_stop(self) -> None:
         pass
-
-
-def start_hardware(config: RobotConfig) -> BaseHardware:
-    """Start the motor driver. A robot with a broken driver still streams video."""
-
-    try:
-        return create_hardware(config)
-    except Exception as exc:
-        logger.error("The motors could not be started: %s", exc)
-        return MissingHardware(config)
 
 
 def speech_text(value: Any) -> tuple[str, dict[str, Any]]:
@@ -82,8 +72,10 @@ class RobotControl:
         on_emergency_change: Callable[[], None],
     ) -> None:
         self.config = config
-        self.handler = start_hardware(config)
-        self.tts = create_tts_profile(config)
+        self._hardware_problem = ""
+        self._next_hardware_try = 0.0
+        self.handler = self._start_hardware()
+        self.tts = Speech(config)
         self.safety = SafetyController()
         self.commands_received = 0
         self.stop_failed = False
@@ -189,7 +181,7 @@ class RobotControl:
     def _set_deadline(self) -> None:
         self._clear_deadline()
         self._deadline = asyncio.get_running_loop().call_later(
-            settings.movement_deadline_sec(self.config), self._deadline_passed
+            self.config.safety.max_run_time_ms / 1000, self._deadline_passed
         )
 
     def _clear_deadline(self) -> None:
@@ -235,9 +227,7 @@ class RobotControl:
 
     async def _stop_hardware(self) -> bool:
         try:
-            await asyncio.to_thread(self.handler.apply_emergency_stop)
-            if not self.safety.emergency:
-                await asyncio.to_thread(self.handler.reset_stop)
+            await asyncio.to_thread(self.handler.emergency_stop)
         except Exception as exc:
             if not self.stop_failed:
                 logger.error("The motors could not be stopped, trying again: %s", exc)
@@ -251,17 +241,37 @@ class RobotControl:
         if self._stop_worker is not None and not self._stop_worker.done():
             await asyncio.wait({self._stop_worker})
 
-    async def retry_failed_stop(self) -> None:
-        """Commands stay blocked until a failed stop has worked."""
+    async def retry_hardware(self) -> None:
+        """Called every second. Repeats a failed stop and looks for motors that did not start."""
 
-        if self.stop_failed:
+        if self.stop_failed:  # commands stay blocked until the stop has worked
             await self.stop()
+        elif isinstance(self.handler, MissingHardware) and (
+            time.monotonic() >= self._next_hardware_try
+        ):
+            async with self._hardware_lock:
+                self.handler = await asyncio.to_thread(self._start_hardware)
+
+    def _start_hardware(self) -> BaseHardware:
+        """Start the motor driver. A robot with a broken driver still streams video."""
+
+        try:
+            handler = create_hardware(self.config)
+        except Exception as exc:
+            if str(exc) != self._hardware_problem:
+                logger.error("The motors could not be started: %s", exc)
+            self._hardware_problem = str(exc)
+            self._next_hardware_try = time.monotonic() + HARDWARE_RETRY_SEC
+            return MissingHardware(self.config)
+        if self._hardware_problem:
+            logger.info("The motors are ready")
+            self._hardware_problem = ""
+        return handler
 
     async def reset_emergency_stop(self) -> None:
         count = self._emergency_count
         if not await self.stop():
             raise RuntimeError("the motors did not confirm the stop")
-        await asyncio.to_thread(self.handler.reset_stop)
         if count != self._emergency_count:
             raise RuntimeError("the emergency stop was pressed again")
         self.safety.reset()
@@ -272,7 +282,7 @@ class RobotControl:
         await self.stop()
         async with self._hardware_lock:
             await self._close_handler()
-            self.handler = await asyncio.to_thread(start_hardware, self.config)
+            self.handler = await asyncio.to_thread(self._start_hardware)
         await self.stop()
 
     async def close(self) -> None:
@@ -342,7 +352,7 @@ class RobotControl:
 
     def restart_speech(self) -> None:
         self.tts.cancel_active()
-        self.tts = create_tts_profile(self.config)
+        self.tts = Speech(self.config)
 
     # --- Answers to the server ---------------------------------------------------------
 

@@ -16,7 +16,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .config import DEFAULT_URL, NO_TOKEN, CameraConfig, ConfigError, RobotConfig, load_config
-from .devices import Computer
+from .devices import Computer, ServiceState
 
 SETUP = "sudo botparty-robot setup"
 LIBRARIES = {"l298n": "RPi", "serial": "serial", "motor_hat": "smbus2"}
@@ -192,8 +192,7 @@ def _check_sound(config: RobotConfig, computer: Computer) -> Iterator[Result]:
             yield problem("Microphone: none found.", f"Plug it in, or turn it off with {SETUP}.")
 
 
-def _check_service(computer: Computer) -> Result:
-    service = computer.service_state()
+def _check_service(service: ServiceState) -> Result:
     if service.state == "online":
         return ok("Robot: online")
     if service.state == "rejected":
@@ -243,8 +242,12 @@ def run_check(path: Path, computer: Computer) -> list[Result]:
         results.append(_guarded("Camera", partial(_check_camera, camera, computer)))
     if not config.cameras:
         results.append(ok("Camera: off"))
-    results.append(_guarded("Motors", partial(_check_motors, config, computer)))
+    service = computer.service_state() if computer.has_service() else None
+    motors = _guarded("Motors", partial(_check_motors, config, computer))
+    if motors.ok and service and service.motors:
+        motors = problem(f"Motors: {service.motors}")
+    results.append(motors)
     results.extend(_check_sound(config, computer))
-    if computer.has_service():
-        results.append(_guarded("Robot", partial(_check_service, computer)))
+    if service:
+        results.append(_check_service(service))
     return results

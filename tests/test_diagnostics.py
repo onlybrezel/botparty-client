@@ -8,7 +8,7 @@ from botparty_robot.diagnostics import BATCH_LINES, BUFFER_LINES, LogStream
 
 
 def test_log_stream_sends_batches_without_secrets_and_repeats_lost_ones() -> None:
-    stream = LogStream(("my-claim-token",))
+    stream = LogStream("my-claim-token")
     logger = logging.getLogger("test.log_stream")
     logger.propagate = False
     logger.setLevel(logging.INFO)

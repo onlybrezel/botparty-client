@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sys
+import termios
 import threading
 import time
 from pathlib import Path
@@ -106,8 +107,7 @@ def board(monkeypatch):
     controller, device = os.openpty()
     os.set_blocking(controller, False)
     path = os.ttyname(device)
-    ports = [SimpleNamespace(device="/dev/ttyAMA0", vid=None), SimpleNamespace(device=path, vid=1)]
-    monkeypatch.setattr("serial.tools.list_ports.comports", lambda: ports)
+    monkeypatch.setattr(serial_adapter, "usb_ports", lambda: [path])
     monkeypatch.setattr(serial_adapter, "BOOT_SECONDS", 0)
 
     def read() -> list[str]:
@@ -150,6 +150,12 @@ def test_serial_reconnects_after_the_cable_was_pulled(board):
     board.read()
     robot.execute(Permit(), "forward")
     assert board.read() == ["forward"]
+    unplugged = MagicMock(side_effect=termios.error(5, "Input/output error"))
+    robot.port.reset_input_buffer = unplugged
+    with pytest.raises(HardwareError, match="connection to the board was lost"):
+        robot.emergency_stop()
+    robot.emergency_stop()
+    assert board.read() == ["stop"]
     robot.close()
 
 
@@ -196,7 +202,7 @@ def test_motor_hat_turns_the_right_motors(monkeypatch):
     robot.execute(Permit(), "left")
     assert [level(channel) for channel in (8, 9, 10)] == [4096, 0, 4096]
     assert [level(channel) for channel in (2, 3, 4)] == [4096, 4096, 0]
-    robot.apply_emergency_stop()
+    robot.emergency_stop()
     assert not any(level(channel) for channel in range(16))
 
 
@@ -274,7 +280,7 @@ def test_a_stop_during_a_command_wins(tmp_path):
     while "slow" not in robot.robot.seen:
         time.sleep(0.001)
     permit.stopped.set()
-    robot.apply_emergency_stop()
+    robot.emergency_stop()
     worker.join(2)
     assert errors
     # The function switched something on after the first stop, so it is stopped once more.
@@ -296,6 +302,13 @@ def test_mistakes_in_robot_py_are_explained(tmp_path, source, message):
         (tmp_path / "robot.py").write_text(source)
     with pytest.raises(HardwareError, match=message):
         _create(tmp_path, type="custom")
+
+
+def test_robot_py_can_import_a_file_next_to_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys, "path", [*sys.path])
+    (tmp_path / "my_servo_board.py").write_text("LEFT = 1")
+    (tmp_path / "robot.py").write_text("import my_servo_board\ndef stop(robot): ...")
+    _create(tmp_path, type="custom")
 
 
 @pytest.mark.parametrize(

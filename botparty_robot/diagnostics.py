@@ -18,17 +18,17 @@ MAX_LINE_LENGTH = 4_000
 class LogStream(logging.Handler):
     """Keeps the latest log lines without secrets and uploads them on request."""
 
-    def __init__(self, secrets: tuple[str, ...] = ()) -> None:
+    def __init__(self, token: str) -> None:
         super().__init__(level=logging.INFO)
         self.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
-        self._secrets = secrets
+        self._token = token
         self._lines: deque[str] = deque(maxlen=BUFFER_LINES)
         self._batch: list[str] = []
         self._enabled_until = 0.0
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
-            line = redact_text(self.format(record), self._secrets)
+            line = redact_text(self.format(record), self._token)
         except Exception:
             return
         self._lines.append(line[:MAX_LINE_LENGTH])

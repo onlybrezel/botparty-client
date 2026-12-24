@@ -12,7 +12,7 @@ from typing import Any, Protocol
 
 from .config import ConfigError, HardwareConfig, RobotConfig, load_config, parse_config
 from .config_file import has_camera_list, share_with_service, write_config
-from .devices import Computer
+from .devices import Computer, Device
 
 TOKEN = re.compile(r"[A-Za-z0-9_-]{20,}")
 TEST_SENTENCE = "Hello, I am your robot."
@@ -145,7 +145,7 @@ class Wizard:
                 break
             self.terminal.say("That is not a claim token. Copy the whole token and try again.")
         self.config.server.claim_token = answer
-        self.terminal.say(f"Token saved. It ends in {answer[-4:]}.")
+        self.terminal.say(f"Thanks. The token ends in {answer[-4:]}.")
 
     def camera(self) -> None:
         if has_camera_list(self.config):
@@ -219,21 +219,15 @@ class Wizard:
         self.motor_test()
 
     def pins(self, options: dict[str, Any]) -> None:
-        self.terminal.say("Pins are GPIO (BCM) numbers, not the position on the header.")
-        used: list[int] = []
-
         def parse(answer: str) -> list[int]:
             numbers = [int(part) for part in re.findall(r"\d+", answer)]
-            if len(numbers) != 2 or len(set(numbers)) != 2 or max(numbers) > 27:
-                raise ValueError("Enter two different GPIO numbers from 0 to 27, such as 17,18.")
-            if set(numbers) & set(used):
-                raise ValueError("The left motor already uses one of these pins.")
+            if len(numbers) != 4 or len(set(numbers)) != 4 or max(numbers) > 27:
+                raise ValueError("Enter four different GPIO numbers, such as 17, 18, 22, 23.")
             return numbers
 
-        for side, wires in (("left", "IN1, IN2"), ("right", "IN3, IN4")):
-            usual = ",".join(str(pin) for pin in options[side])
-            options[side] = self.value(f"{side.title()} motor ({wires})", usual, parse)
-            used.extend(options[side])
+        usual = ", ".join(str(pin) for pin in (*options["left"], *options["right"]))
+        pins = self.value("GPIO numbers of IN1, IN2, IN3, IN4", usual, parse)
+        options["left"], options["right"] = pins[:2], pins[2:]
 
     def serial_port(self, options: dict[str, Any]) -> None:
         while not (ports := self.computer.serial_ports()):
@@ -249,24 +243,14 @@ class Wizard:
             default = ports.index(current) if current in ports else 0
             options["device"] = ports[self.choose("Which port?", ports, default)]
 
-        def parse(answer: str) -> int:
-            if not answer.isdecimal() or not 300 <= int(answer) <= 4_000_000:
-                raise ValueError("Enter the number from Serial.begin(...) in your sketch.")
-            return int(answer)
-
-        rate = str(options["baud_rate"])
-        options["baud_rate"] = self.value("Baud rate from your sketch", rate, parse)
-
     def motor_hat(self) -> None:
-        if self.computer.i2c_enabled() or not self.yes(
-            "The HAT needs I2C, which is switched off. Switch it on?"
-        ):
+        if self.computer.i2c_enabled():
             return
         if self.computer.enable_i2c():
-            self.terminal.say("I2C is on.")
+            self.terminal.say("Switched on I2C for the HAT.")
         else:
             self.terminal.say(
-                "That did not work. Run: sudo raspi-config > Interface Options > I2C, then reboot."
+                "I2C is off. Run: sudo raspi-config > Interface Options > I2C, then reboot."
             )
 
     def robot_file(self, options: dict[str, Any]) -> bool:
@@ -291,7 +275,7 @@ class Wizard:
             self.turn_wheels()
         except Exception as exc:
             self.terminal.say(f"The motor test failed: {exc}")
-            self.terminal.say("Check the wiring, then run setup again.")
+            self.terminal.say("Fix this, then run setup again.")
 
     def move(self, command: str) -> None:
         with self.computer.motors(self.config) as motors:
@@ -316,7 +300,7 @@ class Wizard:
             if wrong == 5:
                 continue
             if wrong == 4:
-                self.terminal.say(_nothing_moved(kind))
+                self.terminal.say(_nothing_moved(kind, options))
                 if self.yes("Try again?"):
                     continue
                 return
@@ -348,30 +332,25 @@ class Wizard:
             self.terminal.say("Speaker: none found, chat is not read aloud.")
             tts.enabled = False
             return
-        names = [device.value for device in found]
-        current = tts.speaker
-        default = 0
-        if tts.enabled:
-            default = names.index(current) + 1 if current in names else 1
-        choice = self.choose(
-            "Speaker that reads the chat aloud:",
-            ["No speaker", *(device.label for device in found)],
-            default,
-        )
-        tts.enabled = choice > 0
-        if choice == 0:
-            return
-        tts.speaker = names[choice - 1]
+        default = _position(found, tts.speaker) if tts.enabled else 0
         while True:
+            choice = self.choose(
+                "Speaker that reads the chat aloud:",
+                ["No speaker", *(device.label for device in found)],
+                default,
+            )
+            tts.enabled = choice > 0
+            if choice == 0:
+                return
+            tts.speaker = found[choice - 1].value
             try:
                 self.computer.speak(self.config, TEST_SENTENCE)
             except Exception as exc:
                 self.terminal.say(f"The speaker test failed: {exc}")
             if self.yes("Did you hear the robot speak?"):
                 return
-            self.terminal.say("Check the cable and the volume knob of the speaker.")
-            if not self.yes("Try again?"):
-                return
+            self.terminal.say("Check the cable and the volume, or pick another one.")
+            default = choice
 
     def microphone(self) -> None:
         found = self.computer.sound_devices("capture")
@@ -379,17 +358,14 @@ class Wizard:
             self.terminal.say("Microphone: none found.")
             self.config.microphone = "off"
             return
-        names = [device.value for device in found]
         current = self.config.microphone
-        default = 0
-        if current != "off":
-            default = names.index(current) + 1 if current in names else 1
+        default = 0 if current == "off" else _position(found, current)
         choice = self.choose(
             "Microphone that viewers hear:",
             ["No microphone", *(device.label for device in found)],
             default,
         )
-        self.config.microphone = names[choice - 1] if choice else "off"
+        self.config.microphone = found[choice - 1].value if choice else "off"
 
     def start(self) -> bool:
         while True:
@@ -419,10 +395,19 @@ def robot_example() -> Path:
 SIDES = {"l298n": ("left", "right"), "motor_hat": ("left_motors", "right_motors")}
 
 
-def _nothing_moved(kind: str) -> str:
+def _position(found: list[Device], current: str) -> int:
+    """The number of the device in the list, or the first one if it is gone."""
+    for number, device in enumerate(found, 1):
+        if current in (device.value, device.label):
+            return number
+    return 1
+
+
+def _nothing_moved(kind: str, options: dict[str, Any]) -> str:
     hints = {
         "l298n": "Is the motor battery on? Is GND of the L298N connected to GND of the Pi?",
-        "serial": "Is the sketch on the board, and is the motor battery on?",
+        "serial": "Is the motor battery on? Is the sketch on the board, "
+        f"with Serial.begin({options.get('baud_rate')})?",
         "motor_hat": "Is the motor battery on the HAT connected and switched on?",
     }
     return hints.get(kind, "Check forward() in your robot.py and the motor battery.")

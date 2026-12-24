@@ -3,10 +3,6 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
-from typing import TypeVar
-
-_T = TypeVar("_T")
 
 
 class SafetyLatchedError(RuntimeError):
@@ -33,18 +29,6 @@ class CommandPermit:
         self._cancelled.wait(max(0.0, seconds))
         self.ensure_active()
 
-    def run_guarded(self, operation: Callable[[], _T]) -> _T:
-        """Run one actuator write.
-
-        A stop never waits for a slow write. If one arrives in between, the second check
-        reports it and the control loop stops the motors again.
-        """
-
-        self.ensure_active()
-        result = operation()
-        self.ensure_active()
-        return result
-
 
 class SafetyController:
     """Every stop cancels running commands; only an emergency stop stays in force."""
@@ -54,10 +38,6 @@ class SafetyController:
         self._cancelled = threading.Event()
         self._stopped = False
         self._emergency = False
-
-    @property
-    def stopped(self) -> bool:
-        return self._stopped
 
     @property
     def emergency(self) -> bool:

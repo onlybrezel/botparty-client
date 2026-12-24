@@ -6,7 +6,7 @@ import time
 import pytest
 
 from botparty_robot.config import parse_config
-from botparty_robot.tts import create_tts_profile
+from botparty_robot.speech import Speech
 
 CHAT = {"sender": "Ann", "anonymous": False}
 
@@ -27,7 +27,7 @@ def programs(monkeypatch, tmp_path):
 
 
 def _speech(**tts: object):
-    return create_tts_profile(parse_config({"tts": {"enabled": True, **tts}}))
+    return Speech(parse_config({"tts": {"enabled": True, **tts}}))
 
 
 def test_speaks_with_voice_volume_and_speaker(programs):
@@ -55,7 +55,7 @@ def test_filters(programs):
 
 def test_rate_limit_counts_each_sender(programs, monkeypatch):
     now = 1000.0
-    monkeypatch.setattr("botparty_robot.tts.time.monotonic", lambda: now)
+    monkeypatch.setattr("botparty_robot.speech.time.monotonic", lambda: now)
     speech = _speech()
     assert [speech.should_speak("hi", CHAT) for _ in range(6)] == [True] * 5 + [False]
     assert speech.last_rejection_code == "tts_rate_limited"

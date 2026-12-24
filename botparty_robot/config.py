@@ -600,13 +600,3 @@ def load_config(path: str | Path | None = None) -> RobotConfig:
     if raw is not None and not isinstance(raw, dict):
         raise ConfigError(f'{file.name} must contain settings such as "server:".')
     return parse_config(raw or {}, file)
-
-
-def check_config(path: str | Path | None = None) -> list[str]:
-    """Everything that is wrong with the file, in plain sentences. Empty means fine."""
-    try:
-        config = load_config(path)
-    except ConfigError as exc:
-        return [str(exc)]
-    missing_token = [] if config.server.claim_token else [NO_TOKEN]
-    return missing_token + config.problems

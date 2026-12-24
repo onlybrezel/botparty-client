@@ -174,14 +174,12 @@ def test_pins_are_checked_while_typing(path: Path) -> None:
         {
             "Paste it here": [TOKEN],
             "Motors:": ["2"],
-            "Left motor": ["5", "5,6"],
-            "Right motor": ["6,7", "12 13"],
+            "GPIO numbers": ["5, 6", "5 6 6 7", "5,6,12,13"],
             "Press Enter to turn": ["s"],
         },
     )
 
-    assert "two different GPIO numbers" in text
-    assert "already uses one of these pins" in text
+    assert text.count("four different GPIO numbers") == 2
     assert saved["hardware"] == {"type": "l298n", "left": [5, 6], "right": [12, 13]}
 
 
@@ -199,7 +197,7 @@ def test_i2c_is_switched_on_for_the_motor_hat(path: Path) -> None:
     computer.i2c = False
     _, text, saved = run(path, computer, {"Paste it here": [TOKEN], "Motors:": ["4"]})
 
-    assert "I2C is on." in text
+    assert "Switched on I2C" in text
     assert saved["hardware"] == {"type": "motor_hat"}
 
 
@@ -224,10 +222,21 @@ def test_speaker_and_microphone_are_saved_by_name(path: Path) -> None:
     assert ("speak", "USB Audio Device", "Hello, I am your robot.") in computer.log
 
 
+def test_another_speaker_can_be_picked_after_silence(path: Path) -> None:
+    computer = FakeComputer()
+    computer.speakers = [Device("vc4hdmi", "vc4-hdmi"), Device("Device", "USB Audio Device")]
+    _, _, saved = run(
+        path,
+        computer,
+        {"Paste it here": [TOKEN], "Speaker": ["2", "3"], "Did you hear": ["n", "y"]},
+    )
+    assert saved["tts"] == {"enabled": True, "speaker": "Device"}
+
+
 def test_running_setup_again_keeps_everything(path: Path) -> None:
     computer = FakeComputer()
     computer.found_cameras = [OTHER_CAMERA, WEBCAM]
-    computer.speakers = [Device("Headphones", "Headphones"), Device("USB Audio", "USB Audio")]
+    computer.speakers = [Device("Headphones", "Headphones"), Device("Device", "USB Audio")]
     computer.running = True
     before = {
         "server": {"claim_token": TOKEN},
@@ -241,6 +250,7 @@ def test_running_setup_again_keeps_everything(path: Path) -> None:
     done, text, saved = run(path, computer, {})
 
     del before["microphone"]
+    before["tts"]["speaker"] = "Device"  # the same one under its lasting name
     assert done and saved == before
     assert f"ending in {TOKEN[-4:]}" in text
     assert computer.log[0] == "stop service"
@@ -321,3 +331,12 @@ def test_the_client_reports_the_status_that_setup_waits_for() -> None:
 def test_a_stopped_service_shows_its_last_message() -> None:
     log = "2026-01-01 10:00:00 [ERROR] botparty: No claim token set."
     assert read_service_state("failed", "", log).detail == "No claim token set."
+
+
+def test_motors_that_did_not_start_are_named_until_they_are_ready() -> None:
+    log = (
+        "2026-01-01 10:00:00 [ERROR] botparty.client: The motors could not be started: No board.\n"
+    )
+    assert read_service_state("active", "Connected", log).motors == "No board."
+    log += "2026-01-01 10:00:09 [INFO] botparty.client: The motors are ready\n"
+    assert read_service_state("active", "Connected", log).motors == ""

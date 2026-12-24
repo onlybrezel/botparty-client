@@ -15,28 +15,16 @@ dependencies = [
     "aiohttp>=3.14.3",
     "pyyaml>=6.0.3",
     "pydantic>=2.13.4",
-    "psutil>=5.9.0",
     "pyserial>=3.5",
     "smbus2>=0.6.0",
 ]
 
 [project.optional-dependencies]
-# Development / testing
 dev = [
-    "backports.tarfile>=1.2.0",
-    "exceptiongroup>=1.0.0",
-    "importlib-metadata>=4.11.4",
-    "pytest>=9.1.1",
-    "pytest-asyncio>=1.4.0",
-    "pytest-cov>=7.0.0",
-    "mypy>=2.3.0",
-    "ruff>=0.15.20",
     "build>=1.4.0",
-    "twine>=6.2.0",
-    "pip-audit>=2.10.0",
-    "pip-tools>=7.5.2",
-    "cyclonedx-bom>=7.2.1",
-    "rpds-py<2027",
+    "mypy>=2.3.0",
+    "pytest>=9.1.1",
+    "ruff>=0.15.20",
     "types-PyYAML>=6.0.12.20250915",
 ]
 
@@ -60,7 +48,7 @@ version = { attr = "botparty_robot.__version__" }
 "share/botparty" = ["examples/robot.py", "scripts/botparty-robot.service"]
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py311"
 line-length = 100
 
 [tool.ruff.lint]
@@ -76,20 +64,5 @@ strict = true
 warn_unused_ignores = true
 warn_return_any = true
 ignore_missing_imports = true
-mypy_path = ["stubs"]
+
 files = ["botparty_robot"]
-
-[tool.pytest.ini_options]
-asyncio_default_fixture_loop_scope = "function"
-
-[tool.coverage.run]
-branch = true
-source = ["botparty_robot"]
-
-[tool.coverage.report]
-show_missing = true
-skip_covered = true
-exclude_also = [
-    "if TYPE_CHECKING:",
-    "raise NotImplementedError",
-]
