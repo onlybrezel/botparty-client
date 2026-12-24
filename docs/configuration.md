@@ -98,7 +98,7 @@ cameras:
 | `server.url` | `https://botparty.live` | address of your own BotParty server |
 | `server.allow_insecure` | `false` | allows `http://` for a test server at home |
 | `camera.fourcc` | automatic | picture format of the webcam, such as `MJPG` |
-| `camera.encoder` | `auto` | video encoder of FFmpeg |
+| `camera.encoder` | `auto` | video encoder of FFmpeg, for example `h264_v4l2m2m` to save CPU on a Pi 4 |
 | `safety.max_run_time_ms` | `1000` | stops the motors after this time without a new command |
 | `tts.max_characters` | `300` | longer messages are not read |
 | `state_directory` | `/var/lib/botparty` | where the client keeps the key of this device |

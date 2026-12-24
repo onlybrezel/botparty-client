@@ -10,6 +10,7 @@ your token and settings.
 - `botparty-robot check` says what is wrong and how to fix it. `botparty-robot report` saves a file for a bug
   report. All other commands are gone.
 - The settings file is much shorter, and mistakes in it no longer stop the robot.
+- Video goes straight from the camera to the server with less delay. The separate streamer is no longer needed.
 - The usual L298N wiring with four pins works. So do sliders, your own buttons and reading the chat aloud.
 - Your own hardware needs only a `robot.py` with one function for each command.
 - Drivers for rarely used boards are now examples. Cozmo, Vector, NavQ and GoPiGo 2 are gone, and so are the
