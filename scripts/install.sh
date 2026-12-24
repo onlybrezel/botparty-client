@@ -111,7 +111,11 @@ install_version() {
     $pip --no-index --no-deps "$work/$wheel"; } </dev/null ||
     die "The installation failed. The robot was not changed. Try again in a few minutes."
   touch "$dir/.complete"
-  works "$dir" || die "Version $VERSION does not run on this system. The robot was not changed."
+  if ! works "$dir"; then
+    "$dir/bin/python" -c 'import botparty_robot.client' 2>&1 | tail -n 1 >&2
+    rm -rf "$dir"
+    die "Version $VERSION does not run on this system. The robot was not changed."
+  fi
 }
 
 # Version 0.2 kept its files directly in /opt/botparty.
