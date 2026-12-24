@@ -277,12 +277,9 @@ async def _run_client(config: RobotConfig) -> int:
     client = BotPartyClient(config)
     logger.info("BotParty Robot Client v%s (build %s)", __version__, __build_id__)
     logger.info("API: %s", config.server.api_url)
-    logger.info("LiveKit: %s", config.server.livekit_url)
     logger.info("Hardware: %s", config.hardware.type)
     logger.info("Video: %s", config.video.type)
     logger.info("TTS: %s (enabled=%s)", config.tts.type, config.tts.enabled)
-    if client._health_enabled():
-        logger.info("Health: http://%s:%d/health", client._health_host(), client._health_port())
     for camera in normalize_cameras(config):
         logger.info(
             "Camera %s (%s): %s %dx%d@%dfps profile=%s",
