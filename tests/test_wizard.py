@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from botparty_robot.auth import TOKEN_REJECTED_MESSAGE
 from botparty_robot.config import RobotConfig, load_config
 from botparty_robot.devices import Device, ServiceState, read_service_state
 from botparty_robot.wizard import Wizard
@@ -296,28 +297,27 @@ def test_no_camera_means_off_and_a_cancelled_setup_restarts_the_robot(path: Path
 
 
 @pytest.mark.parametrize(
-    ("line", "active", "state"),
+    ("active", "status", "state"),
     [
-        ("[INFO] botparty.client: Authenticated as robot 12", "active", "online"),
-        (
-            "[ERROR] botparty.client: BotParty rejected the token. Create a new",
-            "active",
-            "rejected",
-        ),
-        (
-            "[WARNING] botparty: The BotParty server cannot be reached (OSError).",
-            "active",
-            "offline",
-        ),
-        ("[INFO] botparty: hello", "active", "starting"),
-        ("[ERROR] botparty: No claim token set.", "failed", "stopped"),
-        ("[INFO] botparty.client: Authenticated as robot 12", "inactive", "stopped"),
+        ("active", "Connected", "online"),
+        ("active", "Connecting", "starting"),
+        ("active", "Connection lost, reconnecting", "offline"),
+        ("active", TOKEN_REJECTED_MESSAGE, "rejected"),
+        ("failed", "", "stopped"),
+        ("inactive", "Connected", "stopped"),
     ],
 )
-def test_service_log_tells_whether_the_robot_is_online(line: str, active: str, state: str) -> None:
-    assert read_service_state(f"2026-01-01 10:00:00 {line}", active).state == state
+def test_service_status_tells_whether_the_robot_is_online(
+    active: str, status: str, state: str
+) -> None:
+    assert read_service_state(active, status, "").state == state
 
 
-def test_service_state_shows_a_plain_message() -> None:
+def test_the_client_reports_the_status_that_setup_waits_for() -> None:
+    client = (Path(__file__).parents[1] / "botparty_robot/client.py").read_text(encoding="utf-8")
+    assert "STATUS=Connected" in client and "STATUS=Connecting" in client
+
+
+def test_a_stopped_service_shows_its_last_message() -> None:
     log = "2026-01-01 10:00:00 [ERROR] botparty: No claim token set."
-    assert read_service_state(log, "failed").detail == "No claim token set."
+    assert read_service_state("failed", "", log).detail == "No claim token set."

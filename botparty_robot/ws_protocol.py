@@ -1,8 +1,10 @@
-"""Shared websocket event names used by the BotParty robot client."""
+"""WebSocket event names shared with the BotParty server.
 
-from .protocol import PROTOCOL_VERSION
+The server's contract test reads this file: keep the protocol version and the
+"NAME": "event" pairs as plain literals.
+"""
 
-WS_PROTOCOL_VERSION = PROTOCOL_VERSION
+WS_PROTOCOL_VERSION = 1
 
 WS_EVENTS: dict[str, str] = {
     "ERROR": "error",
@@ -11,8 +13,6 @@ WS_EVENTS: dict[str, str] = {
     "ROBOT_TELEMETRY": "robot:telemetry",
     "ROBOT_ACTIONS_PULL": "robot:actions:pull",
     "ROBOT_ACTIONS": "robot:actions",
-    "ROBOT_ACTION_RESULT": "robot:action-result",
-    "ROBOT_OUTCOME_ACK": "robot:outcome-ack",
     "CONTROL_COMMAND": "control:command",
     "CONTROL_ACK": "control:ack",
     "CONTROL_EMERGENCY_STOP": "control:emergency-stop",

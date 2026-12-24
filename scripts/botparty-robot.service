@@ -4,6 +4,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
+Type=notify
 User=botparty
 StateDirectory=botparty
 StateDirectoryMode=0700
@@ -16,7 +17,8 @@ RestartSec=5
 RestartPreventExitStatus=2
 NotifyAccess=main
 WatchdogSec=60
-TimeoutStopSec=20
+TimeoutStartSec=120
+TimeoutStopSec=25
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

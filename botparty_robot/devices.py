@@ -69,28 +69,19 @@ def _succeeds(*command: str, timeout: float) -> bool:
     return result.returncode == 0
 
 
-def _message(line: str) -> str:
-    """The sentence of a log line, without time, level and module."""
+def read_service_state(active: str, status: str, last_log: str) -> ServiceState:
+    """Translate what systemd knows; the client reports its status there."""
 
-    return re.sub(r"^.*?\[[A-Z]+\] [\w.]+: ", "", line).strip()
-
-
-def read_service_state(log: str, active: str) -> ServiceState:
-    """Work out from the service log whether the robot reached the website."""
-
-    state = ServiceState("starting" if active in {"active", "activating"} else "stopped")
-    for line in log.splitlines():
-        if "Authenticated as robot" in line or "robot is online" in line.lower():
-            state = ServiceState("online")
-        elif "BotParty rejected the token" in line:
-            state = ServiceState("rejected")
-        elif "server cannot be reached" in line or "server answered with" in line:
-            state = ServiceState("offline", _message(line))
-        elif "[ERROR]" in line and state.state in {"starting", "stopped"}:
-            state = ServiceState(state.state, _message(line))
-    if active not in {"active", "activating"} and state.state != "stopped":
-        state = ServiceState("stopped", state.detail)
-    return state
+    if active not in {"active", "activating"}:
+        # The message of a log line, without time, level and module.
+        return ServiceState("stopped", re.sub(r"^.*?\[[A-Z]+\] [\w.]+: ", "", last_log).strip())
+    if status == "Connected":
+        return ServiceState("online")
+    if "rejected the token" in status:
+        return ServiceState("rejected", status)
+    if status in {"", "Connecting"}:
+        return ServiceState("starting")
+    return ServiceState("offline", status)
 
 
 class Computer:
@@ -208,16 +199,18 @@ class Computer:
         )
 
     def service_state(self) -> ServiceState:
-        shown = _output("systemctl", "show", "-p", "InvocationID", "-p", "ActiveState", SERVICE)
+        shown = _output(
+            *("systemctl", "show", SERVICE),
+            *("-p", "ActiveState", "-p", "StatusText", "-p", "InvocationID"),
+        )
         values = dict(line.split("=", 1) for line in shown.splitlines() if "=" in line)
-        invocation = values.get("InvocationID", "")
-        log = ""
-        if invocation:
-            log = _output(
-                *("journalctl", f"_SYSTEMD_INVOCATION_ID={invocation}"),
-                *("-o", "cat", "--no-pager", "-n", "2000"),
-            )
-        return read_service_state(log, values.get("ActiveState", ""))
+        errors = [""]
+        if invocation := values.get("InvocationID"):
+            log = _output("journalctl", f"_SYSTEMD_INVOCATION_ID={invocation}", "-o", "cat")
+            errors += [line for line in log.splitlines() if "[ERROR]" in line]
+        return read_service_state(
+            values.get("ActiveState", ""), values.get("StatusText", ""), errors[-1]
+        )
 
     def service_log(self) -> str:
         return _output(

@@ -36,6 +36,7 @@ class MediaHost(Protocol):
     _livekit_publish_token: str | None
     _livekit_publish_tokens: dict[str, str]
     _livekit_reconnect_task: asyncio.Task[None] | None
+    _livekit_url: str
     _planned_disconnect_notice_sent: bool
     _planned_reconnect_at: float
     _planned_reconnect_reason: str | None
@@ -140,7 +141,7 @@ class ClientMediaComponent(ClientComponentBinding[MediaHost]):
                     video_profile,
                     token_fn=camera_token,
                     audio_token_fn=lambda: self.host._livekit_publish_token,
-                    livekit_url_fn=lambda: self.host.config.server.livekit_url,
+                    livekit_url_fn=lambda: self.host._livekit_url,
                     camera_id=entry.id,
                     audio_enabled=include_audio,
                 )
@@ -420,9 +421,6 @@ class ClientMediaComponent(ClientComponentBinding[MediaHost]):
         self.host._gateway_outage_started_at = 0.0
         self.host._gateway_outage_scope = None
         self.host._livekit_disconnected_during_gateway_outage = False
-
-        if outage_started_at > 0:
-            self.host.stats.control_reconnect_ms.append((time.time() - outage_started_at) * 1000)
 
         if scope != "app" or outage_scope != "app":
             return

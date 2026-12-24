@@ -1,134 +1,91 @@
-"""Thread-safe safety state shared by the asyncio client and hardware workers."""
+"""Stops running hardware commands and keeps an emergency stop in force."""
 
 from __future__ import annotations
 
 import threading
-import time
 from collections.abc import Callable
-from dataclasses import dataclass
 from typing import TypeVar
 
 _T = TypeVar("_T")
 
 
 class SafetyLatchedError(RuntimeError):
-    """Raised when actuator work is attempted while the safety latch is active."""
+    """Raised when a command wants to run while the robot is stopped."""
 
 
 class HardwareCommandCancelled(RuntimeError):
-    """Raised inside a hardware worker after its command epoch was invalidated."""
-
-
-@dataclass(frozen=True, slots=True)
-class SafetySnapshot:
-    epoch: int
-    latched: bool
-    reason: str | None
-    stopped_at_monotonic: float | None
+    """Raised inside a running command once the robot was stopped."""
 
 
 class CommandPermit:
-    """Capability token for exactly one safety epoch."""
+    """Lets one hardware command run until the next stop."""
 
-    def __init__(
-        self,
-        controller: SafetyController,
-        epoch: int,
-        cancelled: threading.Event,
-    ) -> None:
-        self._controller = controller
-        self.epoch = epoch
+    def __init__(self, cancelled: threading.Event) -> None:
         self._cancelled = cancelled
 
     def ensure_active(self) -> None:
-        if self._cancelled.is_set() or not self._controller.is_epoch_active(self.epoch):
-            raise HardwareCommandCancelled("hardware command was cancelled by the safety latch")
+        if self._cancelled.is_set():
+            raise HardwareCommandCancelled("the robot was stopped")
 
     def wait(self, seconds: float) -> None:
-        """Wait for a pulse duration while remaining immediately interruptible."""
+        """Sleep, but wake up at once when the robot is stopped."""
 
-        self.ensure_active()
-        if self._cancelled.wait(max(0.0, seconds)):
-            raise HardwareCommandCancelled("hardware command was cancelled during a timed phase")
+        self._cancelled.wait(max(0.0, seconds))
         self.ensure_active()
 
     def run_guarded(self, operation: Callable[[], _T]) -> _T:
-        """Run a write without holding the global latch lock across device I/O."""
+        """Run one actuator write.
 
-        return self._controller.run_if_epoch_active(self.epoch, operation)
+        A stop never waits for a slow write. If one arrives in between, the second check
+        reports it and the control loop stops the motors again.
+        """
+
+        self.ensure_active()
+        result = operation()
+        self.ensure_active()
+        return result
 
 
 class SafetyController:
-    """Owns the stop latch and invalidates all work from older command epochs."""
+    """Every stop cancels running commands; only an emergency stop stays in force."""
 
     def __init__(self) -> None:
-        self._lock = threading.RLock()
-        self._epoch = 0
-        self._latched = False
-        self._reason: str | None = None
-        self._stopped_at_monotonic: float | None = None
+        self._lock = threading.Lock()
         self._cancelled = threading.Event()
+        self._stopped = False
+        self._emergency = False
 
-    def snapshot(self) -> SafetySnapshot:
-        with self._lock:
-            return SafetySnapshot(
-                epoch=self._epoch,
-                latched=self._latched,
-                reason=self._reason,
-                stopped_at_monotonic=self._stopped_at_monotonic,
-            )
+    @property
+    def stopped(self) -> bool:
+        return self._stopped
+
+    @property
+    def emergency(self) -> bool:
+        return self._emergency
 
     def issue_permit(self) -> CommandPermit:
         with self._lock:
-            if self._latched:
-                raise SafetyLatchedError(
-                    f"hardware safety latch is active ({self._reason or 'unspecified'})"
-                )
-            return CommandPermit(self, self._epoch, self._cancelled)
+            if self._stopped:
+                raise SafetyLatchedError("the robot is stopped")
+            return CommandPermit(self._cancelled)
 
-    def stop(self, reason: str) -> SafetySnapshot:
-        """Latch the controller and cancel every permit issued before this call."""
-
+    def stop(self, *, emergency: bool = False) -> None:
         with self._lock:
+            self._stopped = True
+            self._emergency = self._emergency or emergency
             self._cancelled.set()
-            self._epoch += 1
-            if not self._latched or self._reason != "gateway_emergency_stop":
-                self._reason = reason
-            self._latched = True
-            self._stopped_at_monotonic = time.monotonic()
-            return self.snapshot()
 
-    def reset(self) -> SafetySnapshot:
-        """Create a fresh epoch after an explicitly authorized reset."""
+    def rearm(self) -> None:
+        """Allow commands again after a normal stop. Does nothing during an emergency stop."""
 
         with self._lock:
-            self._epoch += 1
-            self._cancelled = threading.Event()
-            self._latched = False
-            self._reason = None
-            self._stopped_at_monotonic = None
-            return self.snapshot()
+            if self._stopped and not self._emergency:
+                self._stopped = False
+                self._cancelled = threading.Event()
 
-    def is_epoch_active(self, epoch: int) -> bool:
-        with self._lock:
-            return not self._latched and self._epoch == epoch
-
-    def run_if_epoch_active(self, epoch: int, operation: Callable[[], _T]) -> _T:
-        """Reject stale work while keeping ``stop`` independent from blocking I/O.
-
-        Adapters that cannot cancel an already-started device write must not
-        advertise confirmed safe-stop capability. The second epoch check makes
-        a late completion observable to the command pipeline.
-        """
+    def reset(self) -> None:
+        """Release the emergency stop."""
 
         with self._lock:
-            if self._latched or self._epoch != epoch:
-                raise HardwareCommandCancelled(
-                    "hardware command was cancelled before an actuator write"
-                )
-        result = operation()
-        if not self.is_epoch_active(epoch):
-            raise HardwareCommandCancelled(
-                "hardware command completed after the safety latch changed"
-            )
-        return result
+            self._emergency = False
+        self.rearm()

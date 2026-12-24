@@ -22,6 +22,7 @@ the settings file, the token and the state folder.
 | --- | --- |
 | `config.py`, `config_file.py` | read and write the settings |
 | `client.py` | signs in, keeps the connection and starts everything else |
+| `control.py` | commands, the time limit for movements and the emergency stop |
 | `gateway.py`, `ws_protocol.py` | messages from and to the website |
 | `hardware/` | motor drivers |
 | `tts/` | speech |
