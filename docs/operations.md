@@ -90,11 +90,3 @@ The endpoint exports cardinality-free p95/p99 gauges for claim, command receipt,
 and confirmed stop latency, plus pending-outcome count and oldest-outcome age. No robot, user,
 command or media identifiers are labels. Device-class SLOs and release budgets are defined in
 `docs/performance.md`; the example rules alert on sustained backlog and latency burns.
-
-## Operational release evidence
-
-Production promotion requires a deployment-owned operations record matching
-[`operations-evidence.example.json`](operations-evidence.example.json). It records a delivered test
-alert, current offsite backup, and independently reviewed restore drill within the deployment's RPO
-and RTO. The protected release environment supplies this record; placeholder evidence fails the
-release gate.

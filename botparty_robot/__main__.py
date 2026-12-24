@@ -18,21 +18,12 @@ import yaml
 from pydantic import SecretStr, ValidationError
 
 from . import __build_id__, __version__
-from .backup import (
-    BackupError,
-    create_encrypted_backup,
-    generate_backup_key,
-    read_encrypted_backup,
-    restore_encrypted_backup,
-)
 from .client import BotPartyClient, should_emit_runtime_log
 from .config import RobotConfig, normalize_cameras
-from .config_migration import migrate_config_file, reject_legacy_config
 from .device_state import (
     DeviceStateError,
     load_or_create_device_key,
     read_configuration_file,
-    resolve_state_directory,
 )
 from .operator import (
     apply_imported_config,
@@ -63,7 +54,6 @@ logging.basicConfig(
 )
 logger = logging.getLogger("botparty")
 SHUTDOWN_TIMEOUT_SECONDS = 15.0
-LEGACY_CONFIG_DEPRECATION_DEADLINE = "2026-09-01"
 
 _DE_MESSAGES = {
     "description": "BotParty-Roboterclient",
@@ -81,10 +71,6 @@ _DE_MESSAGES = {
     "setup": "Minimale Konfiguration interaktiv erstellen",
     "answers": "Setup-Antworten aus einem JSON-Objekt lesen",
     "completion": "Shell-Vervollständigung ausgeben",
-    "backup": "Verschlüsselten Gerätestand sichern oder wiederherstellen",
-    "generate_key": "Backup-Schlüssel für Betreiber erstellen",
-    "backup_create": "Verschlüsseltes Backup erstellen",
-    "backup_restore": "Verschlüsseltes Backup wiederherstellen",
     "valid": "Konfiguration ist gültig.",
     "no_changes": "Keine Änderungen.",
 }
@@ -151,25 +137,13 @@ def _load_config_from(
     if not isinstance(raw, dict):
         raise ConfigLoadError("configuration must contain a YAML object at the top level")
 
-    try:
-        reject_legacy_config(raw)
-    except ValueError as exc:
-        raise ConfigLoadError(str(exc)) from exc
     server = raw.get("server")
     if isinstance(server, dict):
         claim_override = os.environ.get("BOTPARTY_CLAIM_TOKEN", "").strip()
         if claim_override:
             server["claim_token"] = claim_override
 
-    ota_overrides = {
-        "manifest_url": os.environ.get("BOTPARTY_OTA_MANIFEST_URL", "").strip(),
-        "public_key_file": os.environ.get("BOTPARTY_OTA_PUBLIC_KEY_FILE", "").strip(),
-        "state_directory": os.environ.get("BOTPARTY_OTA_STATE_DIR", "").strip(),
-    }
-    if any(ota_overrides.values()):
-        ota = raw.setdefault("ota", {})
-        if isinstance(ota, dict):
-            ota.update({key: value for key, value in ota_overrides.items() if value})
+    raw.pop("ota", None)  # remote updates were removed; older configs still have the block
     try:
         config = RobotConfig.model_validate(raw)
     except ValidationError as exc:
@@ -228,11 +202,6 @@ def _build_parser(locale: str = "en") -> argparse.ArgumentParser:
     )
     import_parser.add_argument("--input", type=Path, required=True)
     import_parser.add_argument("--apply", action="store_true")
-    migrate_parser = config_commands.add_parser(
-        "migrate",
-        help="Convert legacy YAML to a new private file without changing the source",
-    )
-    migrate_parser.add_argument("--output", type=Path, required=True)
     schema_parser = config_commands.add_parser(
         "schema", help=_human(locale, "schema", "Write the versioned JSON schema")
     )
@@ -285,25 +254,6 @@ def _build_parser(locale: str = "en") -> argparse.ArgumentParser:
     )
     completion_parser.add_argument("shell", choices=["bash", "zsh", "fish"])
 
-    backup_parser = commands.add_parser(
-        "backup", help=_human(locale, "backup", "Create or restore encrypted device state")
-    )
-    backup_commands = backup_parser.add_subparsers(dest="backup_command", required=True)
-    key_parser = backup_commands.add_parser(
-        "generate-key", help=_human(locale, "generate_key", "Create an operator backup key")
-    )
-    key_parser.add_argument("--key-file", type=Path, required=True)
-    create_parser = backup_commands.add_parser(
-        "create", help=_human(locale, "backup_create", "Create an encrypted backup")
-    )
-    create_parser.add_argument("--key-file", type=Path, required=True)
-    create_parser.add_argument("--output", type=Path, required=True)
-    restore_parser = backup_commands.add_parser(
-        "restore", help=_human(locale, "backup_restore", "Restore an encrypted backup")
-    )
-    restore_parser.add_argument("--key-file", type=Path, required=True)
-    restore_parser.add_argument("--input", type=Path, required=True)
-    restore_parser.add_argument("--state-dir", type=Path)
     return parser
 
 
@@ -369,20 +319,6 @@ async def _run_client(config: RobotConfig) -> int:
 
 
 def _command_config(args: argparse.Namespace) -> int:
-    if args.config_command == "migrate":
-        try:
-            migrate_config_file(_resolve_config_path(args.config), args.output)
-        except ValidationError as exc:
-            raise ConfigLoadError(_format_validation_error(exc)) from exc
-        except yaml.YAMLError as exc:
-            raise ConfigLoadError("migration input is not readable YAML") from exc
-        except OSError as exc:
-            raise ConfigLoadError(
-                "cannot migrate configuration; check the input and choose a new output file"
-            ) from exc
-        print(f"Migrated configuration: {args.output}; review it before replacing the source.")
-        print("Motor pin mappings are preserved; a physical emergency stop is still required.")
-        return 0
     if args.config_command == "import":
         raw, diff = import_config_preview(args.input, _resolve_config_path(args.config))
         print(diff or _human(args.locale, "no_changes", "No changes."))
@@ -402,47 +338,6 @@ def _command_config(args: argparse.Namespace) -> int:
         print(args.output)
         return 0
     raise RuntimeError(f"unsupported config command: {args.config_command}")
-
-
-def _command_backup(args: argparse.Namespace) -> int:
-    if args.backup_command == "generate-key":
-        generate_backup_key(args.key_file)
-        print(args.key_file)
-        return 0
-    config_path = _resolve_config_path(args.config)
-    if args.backup_command == "create":
-        config = _load_config_from(args.config, persist_device_key=True)
-        _key, device_key_path = load_or_create_device_key(config.state)
-        create_encrypted_backup(
-            config_path=config_path,
-            device_key_path=device_key_path,
-            output_path=args.output,
-            key_path=args.key_file,
-        )
-        print(args.output)
-        return 0
-
-    files = read_encrypted_backup(args.input, args.key_file)
-    raw = yaml.safe_load(files["config.yaml"])
-    if not isinstance(raw, dict):
-        raise BackupError("backup configuration is invalid")
-    try:
-        reject_legacy_config(raw)
-        restored_config = RobotConfig.model_validate(raw)
-    except ValidationError as exc:
-        raise BackupError(_format_validation_error(exc)) from exc
-    except ValueError as exc:
-        raise BackupError(str(exc)) from exc
-    state_dir = args.state_dir or resolve_state_directory(restored_config.state)
-    device_key_path = state_dir / restored_config.state.device_key_file
-    restore_encrypted_backup(
-        input_path=args.input,
-        key_path=args.key_file,
-        config_path=config_path,
-        device_key_path=device_key_path,
-    )
-    print(config_path)
-    return 0
 
 
 async def _command_commission(args: argparse.Namespace) -> int:
@@ -594,9 +489,7 @@ async def async_main(args: argparse.Namespace) -> int:
         print(output)
         return 0
     if args.command == "completion":
-        command_names = (
-            "config doctor commission device-policy support-bundle setup backup completion"
-        )
+        command_names = "config doctor commission device-policy support-bundle setup completion"
         snippets = {
             "bash": f'complete -W "{command_names}" botparty-robot',
             "zsh": f"compdef \"_arguments '1:command:({command_names})'\" botparty-robot",
@@ -636,8 +529,6 @@ async def async_main(args: argparse.Namespace) -> int:
         for rule in systemd_device_allow_rules(config):
             print(rule)
         return 0
-    if args.command == "backup":
-        return _command_backup(args)
     raise RuntimeError(f"unsupported command: {args.command}")
 
 
@@ -649,7 +540,7 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         logger.info("Cancelled.")
         return 130
-    except (ConfigLoadError, BackupError, DeviceStateError, ValueError) as exc:
+    except (ConfigLoadError, DeviceStateError, ValueError) as exc:
         logger.error("%s", exc)
         return 2
 

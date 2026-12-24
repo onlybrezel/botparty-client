@@ -306,8 +306,6 @@ class VideoCommonOptions(ProfileOptions):
     publisher_binary: str | None = Field(default=None, min_length=1, max_length=4096)
     botparty_streamer_path: str | None = Field(default=None, min_length=1, max_length=4096)
     lk_h264_publisher_path: str | None = Field(default=None, min_length=1, max_length=4096)
-    publisher_binary_sha256: str | None = Field(default=None, pattern=r"^[a-fA-F0-9]{64}$")
-    publisher_sha256: str | None = Field(default=None, pattern=r"^[a-fA-F0-9]{64}$")
 
 
 class AudioVideoOptions(VideoCommonOptions):

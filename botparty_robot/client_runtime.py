@@ -67,7 +67,6 @@ class LifecycleHost(Protocol):
     _safety: Any
     _supervisor_last_tick_monotonic: float
     _tts_task: asyncio.Task[None] | None
-    _update_in_progress: bool
     _watchdog_task: asyncio.Task[None] | None
 
     def _build_health_snapshot(self) -> dict[str, object]: ...
@@ -228,8 +227,6 @@ class ClientLifecycleComponent(ClientComponentBinding[LifecycleHost]):
             degraded.append("safety_stop_unconfirmed")
         if media_required and not media_ready:
             degraded.append("media")
-        if self.host._update_in_progress:
-            degraded.append("update")
         ready = (
             live
             and authenticated
@@ -237,7 +234,6 @@ class ClientLifecycleComponent(ClientComponentBinding[LifecycleHost]):
             and health_ready
             and not safety.latched
             and stop_confirmed
-            and not self.host._update_in_progress
         )
         if media_required:
             ready = ready and media_ready
@@ -305,7 +301,6 @@ class ClientLifecycleComponent(ClientComponentBinding[LifecycleHost]):
                 ),
                 None,
             ),
-            "update": {"inProgress": self.host._update_in_progress},
             "capabilities": self.host._capability_manifest,
             "faults": (
                 self.host._runtime_faults.snapshot()

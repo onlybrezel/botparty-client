@@ -1,5 +1,4 @@
 import asyncio
-import hashlib
 from pathlib import Path
 
 import pytest
@@ -100,20 +99,17 @@ def test_direct_publisher_does_not_pass_token_to_ffmpeg(tmp_path, monkeypatch) -
         binary = tmp_path / "botparty-streamer"
         binary.write_bytes(Path("/bin/true").read_bytes())
         binary.chmod(0o700)
-        digest = hashlib.sha256(binary.read_bytes()).hexdigest()
         config = RobotConfig(
             server=ServerConfig(claim_token="claim-token"),
             video=VideoConfig(
                 type="botparty_streamer",
                 options={
                     "publisher_binary": str(binary),
-                    "publisher_sha256": digest,
                 },
             ),
         )
         profile = VideoProfile(config)
         monkeypatch.setattr(profile, "command_exists", lambda _path: True)
-        monkeypatch.setattr(profile, "verify_streamer_binary", lambda _path: digest)
         monkeypatch.setattr(profile, "detect_default_h264_codec", lambda: "libx264")
         monkeypatch.setattr(profile, "_tcp_port", lambda: 5601)
 

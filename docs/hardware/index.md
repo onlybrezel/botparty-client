@@ -6,8 +6,7 @@
 The hardware adapter translates BotParty control commands (`forward`, `backward`, `left`, `right`, `stop`) into signals for your specific motor controller or robotics platform.
 
 Set `hardware.type` in `config.yaml` to the adapter name. Built-in `hardware.options` are validated
-against a closed, range-limited schema. The generated machine-readable registry is
-[`../generated/adapter-inventory.json`](../generated/adapter-inventory.json).
+against a closed, range-limited schema.
 
 ## Emergency stop
 

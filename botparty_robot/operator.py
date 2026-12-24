@@ -25,12 +25,8 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 import yaml
 
 from . import __version__
-from .artifacts import ArtifactVerificationError, load_public_key, verify_installed_streamer
 from .audio import list_alsa_devices
 from .config import (
-    DEFAULT_OTA_MANIFEST_URL,
-    DEFAULT_OTA_PUBLIC_KEY_FILE,
-    DEFAULT_OTA_STATE_DIRECTORY,
     NormalizedCameraConfig,
     RobotConfig,
     normalize_cameras,
@@ -332,12 +328,6 @@ def create_setup_config(
         "hardware": {"type": "none", "options": {}},
         "video": {"type": video, "options": {}},
         "tts": {"enabled": False, "type": "none"},
-        "ota": {
-            "enabled": False,
-            "manifest_url": DEFAULT_OTA_MANIFEST_URL,
-            "public_key_file": str(DEFAULT_OTA_PUBLIC_KEY_FILE),
-            "state_directory": str(DEFAULT_OTA_STATE_DIRECTORY),
-        },
     }
     RobotConfig.model_validate(raw)
     if output.exists():
@@ -548,24 +538,15 @@ def _camera_doctor_checks(
                 if configured
                 else base.managed_streamer_binary_path()
             )
-            expected = camera.video.options.get("publisher_sha256")
-            try:
-                digest = verify_installed_streamer(
-                    binary,
-                    str(expected) if isinstance(expected, str) else None,
+            installed = binary.is_file() and os.access(binary, os.X_OK)
+            checks.append(
+                DoctorCheck(
+                    f"camera:{camera.id}:streamer",
+                    "OK" if installed else "ERROR",
+                    str(binary) if installed else "not found",
+                    None if installed else "Run the installer again.",
                 )
-                checks.append(
-                    DoctorCheck(f"camera:{camera.id}:streamer", "OK", f"{binary} sha256={digest}")
-                )
-            except ArtifactVerificationError as exc:
-                checks.append(
-                    DoctorCheck(
-                        f"camera:{camera.id}:streamer",
-                        "ERROR",
-                        type(exc).__name__,
-                        "Install a signed botparty-streamer artifact for this platform.",
-                    )
-                )
+            )
     return checks
 
 
@@ -701,24 +682,6 @@ def _device_policy_doctor_checks(config: RobotConfig) -> list[DoctorCheck]:
     return checks
 
 
-def _ota_doctor_checks(config: RobotConfig) -> list[DoctorCheck]:
-    if not config.ota.enabled or config.ota.public_key_file is None:
-        return []
-    try:
-        load_public_key(config.ota.public_key_file)
-        key_ok = True
-    except ArtifactVerificationError:
-        key_ok = False
-    return [
-        DoctorCheck(
-            "ota:public_key",
-            "OK" if key_ok else "ERROR",
-            str(config.ota.public_key_file),
-            None if key_ok else "Install the trusted Ed25519 OTA public key.",
-        )
-    ]
-
-
 def _network_doctor_checks(config: RobotConfig) -> list[DoctorCheck]:
     parsed = urlsplit(config.server.api_url)
     try:
@@ -756,7 +719,6 @@ def run_doctor(config: RobotConfig, *, network: bool = False) -> list[DoctorChec
     checks.extend(_audio_doctor_checks(cameras))
     checks.extend(_tts_doctor_checks(config))
     checks.extend(_device_policy_doctor_checks(config))
-    checks.extend(_ota_doctor_checks(config))
     if network:
         checks.extend(_network_doctor_checks(config))
     return checks

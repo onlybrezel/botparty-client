@@ -313,15 +313,13 @@ class VideoProfile(BaseVideoProfile):
             codec,
         )
 
-        with self.open_streamer_binary(publisher_path) as verified_publisher:
-            publisher = await asyncio.create_subprocess_exec(
-                verified_publisher.exec_path,
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.PIPE,
-                env=publisher_env,
-                start_new_session=True,
-                pass_fds=verified_publisher.pass_fds,
-            )
+        publisher = await asyncio.create_subprocess_exec(
+            publisher_path,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE,
+            env=publisher_env,
+            start_new_session=True,
+        )
         await asyncio.sleep(0.4)
         if publisher.returncode is not None:
             raise RuntimeError(

@@ -10,7 +10,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, ClassVar
 
-from ..artifacts import VerifiedExecutable, open_verified_streamer, verify_installed_streamer
 from ..config import RobotConfig
 from ..process_group import ManagedProcessGroup, run_sandboxed
 
@@ -142,20 +141,6 @@ class BaseVideoProfile:
 
     def managed_streamer_version_file(self) -> Path:
         return self.managed_streamer_dir() / "botparty-streamer.version"
-
-    def verify_streamer_binary(self, binary_path: str | os.PathLike[str]) -> str:
-        expected = self.options.get("publisher_sha256")
-        return verify_installed_streamer(
-            Path(binary_path),
-            str(expected) if isinstance(expected, str) and expected.strip() else None,
-        )
-
-    def open_streamer_binary(self, binary_path: str | os.PathLike[str]) -> VerifiedExecutable:
-        expected = self.options.get("publisher_sha256")
-        return open_verified_streamer(
-            Path(binary_path),
-            str(expected) if isinstance(expected, str) and expected.strip() else None,
-        )
 
     def read_streamer_version_for_binary(
         self, binary_path: str | os.PathLike[str] | None

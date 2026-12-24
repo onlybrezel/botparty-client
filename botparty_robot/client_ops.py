@@ -3,11 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import json
-import os
 import subprocess
-import sys
 import time
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -41,7 +38,6 @@ except Exception:
 class OperationsHost(Protocol):
     config: Any
     stats: Any
-    _active_update_action_id: str | None
     _authenticator: ClientAuthenticator
     _camera_runtimes: list[CameraRuntime]
     _capability_manifest: dict[str, object]
@@ -60,7 +56,6 @@ class OperationsHost(Protocol):
     _last_heartbeat_stale_warning_at: float
     _last_telemetry_sent_at: float
     _livekit_connected: bool
-    _ota_confirmed: bool
     _planned_disconnect_notice_sent: bool
     _primary_camera_id: str
     _product_milestones: set[str]
@@ -73,8 +68,6 @@ class OperationsHost(Protocol):
     _supervisor_last_tick_monotonic: float
     _systemd_ready_sent: bool
     _tts_task: asyncio.Task[None] | None
-    _update_in_progress: bool
-    _update_manager: Any
 
     def _build_health_snapshot(self) -> dict[str, object]: ...
 
@@ -299,27 +292,6 @@ class ClientOpsComponent(ClientComponentBinding[OperationsHost]):
                 logger.warning("Gateway task died - restarting: %s", error)
             self.host._gateway_task = asyncio.create_task(self.host._gateway.run())
 
-    async def _confirm_ready_update(self) -> None:
-        ready_to_confirm = (
-            self.host._update_manager is not None
-            and not self.host._ota_confirmed
-            and not self.host._update_in_progress
-            and self.host._gateway.connected
-            and (
-                not self.host._media_required()
-                or (self.host._media_operational() and self.host._total_camera_frames() > 0)
-            )
-        )
-        if not ready_to_confirm:
-            return
-
-        completed_action_id = await asyncio.to_thread(self.host._update_manager.confirm)
-        self.host._ota_confirmed = True
-        self.host._record_product_milestone("reboot_healthy")
-        logger.info("OTA release confirmed ready")
-        if completed_action_id is not None:
-            self.host._emit_remote_action_result(completed_action_id, "completed", "installed")
-
     def _publish_systemd_status(self) -> None:
         health = self.host._build_health_snapshot()
         if health["ready"] and not self.host._systemd_ready_sent:
@@ -366,7 +338,6 @@ class ClientOpsComponent(ClientComponentBinding[OperationsHost]):
             if self.host._total_camera_frames() > 0:
                 self.host._record_product_milestone("first_media")
 
-            await self._confirm_ready_update()
             self._publish_systemd_status()
             self._warn_if_heartbeat_is_stale()
 
@@ -723,74 +694,6 @@ class ClientOpsComponent(ClientComponentBinding[OperationsHost]):
             relevant_changes.append(normalized)
 
         return branch, commit, bool(relevant_changes)
-
-    async def _perform_client_update(self, action_id: str | None = None) -> None:
-        if self.host._update_manager is None:
-            logger.warning("Skipping update_client: signed transactional OTA is not enabled")
-            if action_id is not None:
-                self.host._emit_remote_action_result(action_id, "failed", "ota_disabled")
-            return
-
-        if not self.host._update_in_progress:
-            self.host._update_in_progress = True
-            self.host._active_update_action_id = action_id
-        elif self.host._active_update_action_id != action_id:
-            if action_id is not None:
-                self.host._emit_remote_action_result(action_id, "rejected", "update_in_progress")
-            return
-        try:
-            if not await self.host._trigger_hardware_stop("ota_update"):
-                raise RuntimeError("OTA refused because hardware stop was not confirmed")
-            config_path = self.host.config._source_path
-            if config_path is None:
-                raise RuntimeError("OTA requires the canonical loaded configuration path")
-            executable = await asyncio.to_thread(
-                self.host._update_manager.install,
-                config_path,
-                action_id,
-            )
-            logger.info("Verified OTA release installed; activating new slot")
-            await self._restart_process_after_update(executable)
-        except Exception as exc:
-            logger.error("Client update failed: %s", exc)
-            if action_id is not None:
-                self.host._emit_remote_action_result(action_id, "failed", "update_failed")
-        finally:
-            self.host._update_in_progress = False
-            self.host._active_update_action_id = None
-
-    async def _restart_process_after_update(self, executable: Path | None = None) -> None:
-        logger.info("Restarting client process after successful update")
-        self.host._planned_disconnect_notice_sent = True
-        self.host._livekit_connected = False
-
-        await self.host._stop_media_tasks()
-
-        room = self.host._room
-        if room is not None:
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(room.disconnect(), timeout=5)
-
-        if self.host._http_session and not self.host._http_session.closed:
-            with contextlib.suppress(Exception):
-                await self.host._http_session.close()
-
-        await self.host._trigger_hardware_stop("process_restart")
-
-        with contextlib.suppress(Exception):
-            await asyncio.wait_for(self.host._gateway.close(), timeout=2)
-
-        # Brief pause to let the event loop flush any final callbacks
-        await asyncio.sleep(0.1)
-
-        target = str(executable or Path(sys.executable))
-        try:
-            os.execv(target, [target, "-m", "botparty_robot", *sys.argv[1:]])
-        except OSError as exc:
-            if self.host._update_manager is not None:
-                await asyncio.to_thread(self.host._update_manager.rollback_current_update)
-            self.host._running = False
-            raise RuntimeError("OTA process activation failed and was rolled back") from exc
 
 
 ClientOpsMixin = ClientOpsComponent

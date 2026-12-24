@@ -13,9 +13,6 @@ from botparty_robot.client_commands import ClientCommandsMixin
 from botparty_robot.client_state import QueuedHardwareCommand, QueuedTTSCommand, WatchdogStats
 from botparty_robot.command_queue import HardwareCommandQueue
 from botparty_robot.config import (
-    DEFAULT_OTA_MANIFEST_URL,
-    DEFAULT_OTA_PUBLIC_KEY_FILE,
-    DEFAULT_OTA_STATE_DIRECTORY,
     CameraConfig,
     CameraStreamConfig,
     DiagnosticsConfig,
@@ -159,51 +156,17 @@ def test_load_config_defaults_video_to_ffmpeg_when_video_block_is_missing(tmp_pa
     assert config.video.type == "ffmpeg"
 
 
-def test_ota_defaults_are_prefilled_but_disabled():
-    config = RobotConfig(server=ServerConfig(claim_token="claim-token"))
-
-    assert config.ota.enabled is False
-    assert config.ota.manifest_url == DEFAULT_OTA_MANIFEST_URL
-    assert config.ota.public_key_file == DEFAULT_OTA_PUBLIC_KEY_FILE
-    assert config.ota.state_directory == DEFAULT_OTA_STATE_DIRECTORY
-
-
-def test_load_config_applies_ota_service_overrides(monkeypatch, tmp_path: Path):
+def test_load_config_ignores_the_retired_ota_block(tmp_path: Path):
     config_path = tmp_path / "config.yaml"
     config_path.write_text(
         'server:\n  claim_token: "from-file"\nota:\n  enabled: false\n',
         encoding="utf-8",
     )
     config_path.chmod(0o600)
-    monkeypatch.setenv("BOTPARTY_OTA_MANIFEST_URL", "https://updates.example/manifest.json")
-    monkeypatch.setenv("BOTPARTY_OTA_PUBLIC_KEY_FILE", str(tmp_path / "release.pub"))
-    monkeypatch.setenv("BOTPARTY_OTA_STATE_DIR", str(tmp_path / "ota"))
 
     config = _load_config_from(str(config_path))
 
-    assert config.ota.manifest_url == "https://updates.example/manifest.json"
-    assert config.ota.public_key_file == tmp_path / "release.pub"
-    assert config.ota.state_directory == tmp_path / "ota"
-
-
-def test_load_config_rejects_legacy_camera_pipeline_with_migration_command(tmp_path: Path):
-    config_path = tmp_path / "config.yaml"
-    config_path.write_text(
-        "server:\n"
-        '  api_url: "https://botparty.live"\n'
-        '  livekit_url: "wss://botparty.live"\n'
-        '  claim_token: "from-file"\n'
-        "camera:\n"
-        '  device: "/dev/video0"\n'
-        '  pipeline: "libcamera"\n'
-        "hardware:\n"
-        '  type: "none"\n',
-        encoding="utf-8",
-    )
-    config_path.chmod(0o600)
-
-    with pytest.raises(ConfigLoadError, match="config migrate --output"):
-        _load_config_from(str(config_path), persist_device_key=False)
+    assert not hasattr(config, "ota")
 
 
 def test_production_mode_rejects_service_owned_configuration(
@@ -256,8 +219,6 @@ class _PipelineCommands(ClientCommandsMixin):
         self._hardware_commands = HardwareCommandQueue(4)
         self._latest_motion_command_id = 0
         self._safety = SafetyController()
-        self._update_manager = None
-        self._update_in_progress = False
         self.results: list[tuple[str, str]] = []
 
     def _media_operational(self) -> bool:
@@ -587,9 +548,6 @@ def test_all_remote_action_branches_report_exact_lifecycle(monkeypatch) -> None:
             diagnostics=DiagnosticsConfig(upload_enabled=True),
         )
         client._processed_remote_action_ids = deque(maxlen=64)
-        client._update_manager = object()
-        client._update_in_progress = False
-        client._active_update_action_id = None
         client._livekit_connected = True
         audio_tasks: list[asyncio.Task[None]] = []
 
@@ -626,14 +584,8 @@ def test_all_remote_action_branches_report_exact_lifecycle(monkeypatch) -> None:
         async def stop(_reason: str) -> bool:
             return True
 
-        updates: list[str | None] = []
-
-        async def update(action_id: str | None = None) -> None:
-            updates.append(action_id)
-
         client._restart_camera_pipeline = restart  # type: ignore[method-assign]
         client._trigger_hardware_stop = stop  # type: ignore[method-assign]
-        client._perform_client_update = update  # type: ignore[method-assign]
         client.handler = SimpleNamespace(close=lambda: None, reset_stop=lambda: None)
         replacement = SimpleNamespace(reset_stop=lambda: None)
         monkeypatch.setattr(
@@ -654,7 +606,6 @@ def test_all_remote_action_branches_report_exact_lifecycle(monkeypatch) -> None:
             ("restart_tts", "speak:restart"),
             ("restart_audio", "media:restart"),
             ("set_log_stream", "diagnostics:read"),
-            ("update_client", "update:install"),
         ]
         for index, (action_type, scope) in enumerate(actions):
             await client._execute_action(
@@ -672,9 +623,8 @@ def test_all_remote_action_branches_report_exact_lifecycle(monkeypatch) -> None:
         assert client.tts is new_tts
         assert client._capability_manifest == {"ok": True}
         assert client._diag_enabled_until > time.time()
-        assert updates == ["branch-6"]
         assert client.remote_results.count(("accepted", "accepted")) == len(actions)
-        assert client.remote_results.count(("completed", "completed")) == len(actions) - 1
+        assert client.remote_results.count(("completed", "completed")) == len(actions)
         for task in audio_tasks:
             task.cancel()
 
@@ -689,8 +639,6 @@ def test_remote_action_failure_and_diagnostics_policy_are_not_false_successes() 
         client._camera_runtimes = []
         client._room = None
         client._running = True
-        client._update_manager = object()
-        client._update_in_progress = True
         client.config = RobotConfig(server=ServerConfig(claim_token="claim-token"))
 
         async def fail_restart(*_args: object) -> None:
@@ -722,7 +670,7 @@ def test_remote_action_failure_and_diagnostics_policy_are_not_false_successes() 
 
         assert ("failed", "action_failed") in client.remote_results
         assert ("rejected", "diagnostics_disabled") in client.remote_results
-        assert ("rejected", "update_in_progress") in client.remote_results
+        assert ("rejected", "ota_disabled") in client.remote_results
 
     asyncio.run(scenario())
 

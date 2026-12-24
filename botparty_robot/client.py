@@ -35,7 +35,6 @@ from .diagnostics import DiagnosticsUploader
 from .faults import FaultRegistry
 from .gateway import GatewayConnection
 from .hardware import create_hardware
-from .ota import UpdateManager
 from .outbox import OutcomeOutbox
 from .safety import SafetyController
 from .tts import create_tts_profile
@@ -138,13 +137,7 @@ class BotPartyClient:
         self._room_shutdown_task: asyncio.Task[None] | None = None
         self._room_reconnect_in_progress = False
         self._media_connection_attempts = 0
-        self._update_in_progress = False
-        self._active_update_action_id: str | None = None
-        self._update_manager = UpdateManager(config.ota) if config.ota.enabled else None
-        self._ota_confirmed = False
         self._product_milestones: set[str] = set()
-        if config.telemetry.product_analytics_enabled and config._legacy_migration_used:
-            self._product_milestones.add("legacy_config_migrated")
         self.media._validate_media_mode()
         self._capability_manifest = build_capability_manifest(
             self.config,
@@ -305,9 +298,6 @@ class BotPartyClient:
 
     async def _trigger_hardware_stop(self, reason: str) -> bool:
         return await self.control._trigger_hardware_stop(reason)
-
-    async def _perform_client_update(self, action_id: str | None = None) -> None:
-        await self.operations._perform_client_update(action_id)
 
     async def _execute_action(self, action: dict[str, Any]) -> None:
         await self.control._execute_action(action)

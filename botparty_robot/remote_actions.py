@@ -24,7 +24,6 @@ class RemoteActionHost(Protocol):
     config: RobotConfig
     handler: BaseHardware
     tts: BaseTTSProfile
-    _active_update_action_id: str | None
     _camera_runtimes: list[Any]
     _capability_manifest: dict[str, object]
     _diag_enabled_until: float
@@ -34,8 +33,6 @@ class RemoteActionHost(Protocol):
     _room: Any
     _running: bool
     _stop_worker_task: asyncio.Task[None] | None
-    _update_in_progress: bool
-    _update_manager: Any
     stats: Any
 
     def _emit_remote_action_result(
@@ -50,8 +47,6 @@ class RemoteActionHost(Protocol):
     def _start_background_task(self, awaitable: Coroutine[Any, Any, Any], name: str) -> None: ...
 
     def _total_camera_frames(self) -> int: ...
-
-    async def _perform_client_update(self, action_id: str | None = None) -> None: ...
 
     async def _restart_camera_pipeline(self, reason: str, camera_id: str | None = None) -> None: ...
 
@@ -100,11 +95,8 @@ class RemoteActionExecutor:
             )
             self._host._emit_remote_action_result(action_id, "rejected", "missing_scope")
             return
-        if action_type == "update_client" and self._host._update_manager is None:
+        if action_type == "update_client":
             self._host._emit_remote_action_result(action_id, "rejected", "ota_disabled")
-            return
-        if action_type == "update_client" and self._host._update_in_progress:
-            self._host._emit_remote_action_result(action_id, "rejected", "update_in_progress")
             return
         if action_type == "restart_video" and not self._host._livekit_connected:
             self._host._emit_remote_action_result(action_id, "rejected", "not_applicable")
@@ -115,9 +107,6 @@ class RemoteActionExecutor:
         ):
             self._host._emit_remote_action_result(action_id, "rejected", "not_applicable")
             return
-        if action_type == "update_client":
-            self._host._update_in_progress = True
-            self._host._active_update_action_id = action_id
         self._host._emit_remote_action_result(action_id, "accepted", "accepted")
 
         try:
@@ -132,11 +121,6 @@ class RemoteActionExecutor:
                 self._host.tts = create_tts_profile(self._host.config)
             elif action_type == "restart_audio":
                 await self._restart_audio()
-            elif action_type == "update_client":
-                self._host._start_background_task(
-                    self._host._perform_client_update(action_id), "update_client"
-                )
-                return
             elif action_type == "set_log_stream":
                 if not self._host.config.diagnostics.upload_enabled:
                     self._host._emit_remote_action_result(

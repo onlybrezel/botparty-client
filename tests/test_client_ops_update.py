@@ -28,9 +28,6 @@ class _SupervisorHost:
         self._heartbeat_task = None
         self._gateway_task = None
         self._gateway = SimpleNamespace(connected=True)
-        self._update_manager = None
-        self._ota_confirmed = False
-        self._update_in_progress = False
         self._systemd_ready_sent = False
         self._last_heartbeat_stale_warning_at = 0.0
         self._supervisor_last_tick_monotonic = 0.0

@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from pathlib import Path
 
 from ..config import RobotConfig
 from ..process_group import ManagedProcessGroup, credential_minimized_environment
@@ -44,29 +43,10 @@ class VideoProfile(BaseVideoProfile):
 
         return None
 
-    def _verify_streamer_binary(self, binary_path: str) -> bool:
-        expected = self.options.get("publisher_binary_sha256")
-        try:
-            from ..artifacts import verify_installed_streamer
-
-            verify_installed_streamer(
-                self.managed_streamer_binary_path()
-                if os.path.abspath(binary_path)
-                == os.path.abspath(self.managed_streamer_binary_path())
-                else Path(binary_path),
-                str(expected) if isinstance(expected, str) and expected.strip() else None,
-            )
-        except Exception as exc:
-            logger.warning("Ignoring unverified botparty-streamer binary %s: %s", binary_path, exc)
-            return False
-        return True
-
     def _maybe_enable_direct_publisher(self) -> None:
         streamer_binary = self._resolve_streamer_binary_path()
-        verified = bool(streamer_binary and self._verify_streamer_binary(streamer_binary))
-
-        if not verified or not streamer_binary:
-            logger.info("Verified botparty-streamer unavailable; using legacy ffmpeg SDK transport")
+        if not streamer_binary or not os.access(streamer_binary, os.X_OK):
+            logger.info("botparty-streamer unavailable; using legacy ffmpeg SDK transport")
             return
 
         self._installed_streamer_version = self.read_streamer_version_for_binary(streamer_binary)

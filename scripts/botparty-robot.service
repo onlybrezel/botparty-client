@@ -1,0 +1,24 @@
+[Unit]
+Description=BotParty robot client
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=botparty
+StateDirectory=botparty
+StateDirectoryMode=0700
+WorkingDirectory=/etc/botparty
+Environment=BOTPARTY_CONFIG=/etc/botparty/config.yaml BOTPARTY_STATE_DIR=/var/lib/botparty BOTPARTY_STREAMER_DIR=/opt/botparty/current/streamer PYTHONUNBUFFERED=1
+ExecStart=/opt/botparty/current/bin/botparty-robot
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=2
+NotifyAccess=main
+WatchdogSec=30
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -31,7 +31,6 @@ class _DummyClient(ClientLifecycleMixin):
         self._watchdog_task = asyncio.create_task(asyncio.sleep(3600))
         self._http_session = None
         self._hardware_commands = []
-        self._update_in_progress = False
         self._supervisor_last_tick_monotonic = asyncio.get_running_loop().time()
         self._health_started_event = asyncio.Event()
         self._health_started_event.set()
@@ -175,12 +174,6 @@ def test_readiness_distinguishes_auth_control_media_safety_and_update() -> None:
             assert "safety_latched" in snapshot["degraded"]
 
             client._safety.reset()
-            client._update_in_progress = True
-            snapshot = client._build_health_snapshot()
-            assert snapshot["ready"] is False
-            assert "update" in snapshot["degraded"]
-
-            client._update_in_progress = False
             client._camera_runtimes[0].task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await client._camera_runtimes[0].task

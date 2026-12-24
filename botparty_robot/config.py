@@ -74,11 +74,6 @@ TTS_PROFILES = frozenset(
     }
 )
 CAMERA_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
-DEFAULT_OTA_MANIFEST_URL = (
-    "https://github.com/onlybrezel/botparty-client/releases/latest/download/ota-manifest.json"
-)
-DEFAULT_OTA_PUBLIC_KEY_FILE = Path("/etc/botparty/botparty-ota.pub")
-DEFAULT_OTA_STATE_DIRECTORY = Path("/var/lib/botparty/ota")
 
 
 class ConfigModel(BaseModel):
@@ -359,35 +354,6 @@ class TelemetryConfig(ConfigModel):
     product_analytics_enabled: bool = False
 
 
-class OtaConfig(ConfigModel):
-    enabled: bool = False
-    manifest_url: str | None = DEFAULT_OTA_MANIFEST_URL
-    public_key_file: Path | None = DEFAULT_OTA_PUBLIC_KEY_FILE
-    public_key_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
-    state_directory: Path | None = DEFAULT_OTA_STATE_DIRECTORY
-
-    @model_validator(mode="after")
-    def _complete_when_enabled(self) -> OtaConfig:
-        if not self.enabled:
-            return self
-        missing = [
-            name
-            for name, value in (
-                ("manifest_url", self.manifest_url),
-                ("public_key_file", self.public_key_file),
-                ("state_directory", self.state_directory),
-            )
-            if value is None
-        ]
-        if missing:
-            raise ValueError(f"OTA requires: {', '.join(missing)}")
-        assert self.manifest_url is not None
-        parsed = urlsplit(self.manifest_url)
-        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
-            raise ValueError("ota.manifest_url must be HTTPS without user credentials")
-        return self
-
-
 class NormalizedCameraConfig(ConfigModel):
     id: str
     label: str
@@ -400,7 +366,6 @@ class NormalizedCameraConfig(ConfigModel):
 
 class RobotConfig(ConfigModel):
     _source_path: Path | None = PrivateAttr(default=None)
-    _legacy_migration_used: bool = PrivateAttr(default=False)
 
     server: ServerConfig
     camera: CameraConfig = Field(default_factory=CameraConfig)
@@ -413,7 +378,6 @@ class RobotConfig(ConfigModel):
     state: StateConfig = Field(default_factory=StateConfig)
     diagnostics: DiagnosticsConfig = Field(default_factory=DiagnosticsConfig)
     telemetry: TelemetryConfig = Field(default_factory=TelemetryConfig)
-    ota: OtaConfig = Field(default_factory=OtaConfig)
 
     @model_validator(mode="after")
     def _validate_camera_contract(self) -> RobotConfig:

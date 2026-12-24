@@ -39,9 +39,7 @@ The complete, executable example is [config.example.yaml](../config.example.yaml
 Export the editor schema with
 `botparty-robot config schema --output robot-config.schema.json`. It includes every built-in
 hardware, video and TTS options model with ranges and closed-key validation. Shell snippets are
-available from `botparty-robot completion bash`, `zsh` or `fish`. The generated adapter registry at
-[`generated/adapter-inventory.json`](generated/adapter-inventory.json) binds commands, motion,
-support level, dependencies, option schemas and HIL evidence to the implementation.
+available from `botparty-robot completion bash`, `zsh` or `fish`.
 
 OTA does not poll for releases. An authorized `update_client` action from the BotParty server
 downloads the current signed manifest, installs the verified bundle in the inactive slot and
