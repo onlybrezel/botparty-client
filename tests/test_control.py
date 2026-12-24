@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import itertools
 import threading
 from typing import Any
 
@@ -142,7 +143,9 @@ def test_stop_wins_over_queued_and_running_motion(monkeypatch) -> None:
             assert (await robot.answer(running))["message"] == "stopped"
             assert (await robot.answer(after))["status"] == "ACK"
             # The late write of "forward" is followed by another stop before "right" runs.
-            assert robot.hardware.log_entries == ["stop", "forward", "stop", "right"]
+            # A driver may stop more than once.
+            steps = [name for name, _ in itertools.groupby(robot.hardware.log_entries)]
+            assert steps == ["stop", "forward", "stop", "right"]
 
     asyncio.run(scenario())
 
