@@ -79,6 +79,9 @@ ignore_missing_imports = true
 mypy_path = ["stubs"]
 files = ["botparty_robot"]
 
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
+
 [tool.coverage.run]
 branch = true
 source = ["botparty_robot"]
