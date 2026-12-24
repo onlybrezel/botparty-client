@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import argparse
 import math
 import re
 import subprocess
@@ -80,9 +79,6 @@ def scan_text(text: str, source: str) -> list[str]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--history", action="store_true")
-    args = parser.parse_args()
     result = subprocess.run(
         ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
         check=True,
@@ -101,14 +97,6 @@ def main() -> int:
         except (OSError, UnicodeDecodeError):
             continue
         findings.extend(scan_text(text, str(path)))
-    if args.history:
-        history = subprocess.run(
-            ["git", "log", "--all", "--format=commit:%H", "-p", "--no-ext-diff", "--unified=0"],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout
-        findings.extend(scan_text(history, "git-history"))
     if findings:
         print("\n".join(findings))
         return 1

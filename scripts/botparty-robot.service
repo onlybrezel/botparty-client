@@ -1,20 +1,24 @@
 [Unit]
-Description=BotParty robot client
+Description=BotParty robot
 After=network-online.target
 Wants=network-online.target
 
 [Service]
+Type=notify
 User=botparty
 StateDirectory=botparty
 StateDirectoryMode=0700
 WorkingDirectory=/etc/botparty
-Environment=BOTPARTY_CONFIG=/etc/botparty/config.yaml BOTPARTY_STATE_DIR=/var/lib/botparty BOTPARTY_STREAMER_DIR=/opt/botparty/current/streamer PYTHONUNBUFFERED=1
+Environment=BOTPARTY_STATE_DIR=/var/lib/botparty PYTHONUNBUFFERED=1
 ExecStart=/opt/botparty/current/bin/botparty-robot
 Restart=on-failure
 RestartSec=5
+# 2: the settings are wrong, starting again would not help
 RestartPreventExitStatus=2
 NotifyAccess=main
-WatchdogSec=30
+WatchdogSec=60
+TimeoutStartSec=120
+TimeoutStopSec=25
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

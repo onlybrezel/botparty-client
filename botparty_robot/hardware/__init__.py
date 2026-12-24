@@ -1,109 +1,45 @@
-"""BotParty hardware adapter registry."""
+"""Motors and other hardware."""
 
 from __future__ import annotations
 
-import importlib
-import importlib.util
-import logging
-from typing import Final
+import os
+import tempfile
 
 from ..config import RobotConfig
-from .base import BaseHardware
-
-logger = logging.getLogger("botparty.hardware")
-
-PROFILE_ALIASES: Final[dict[str, str]] = {
-    "auto": "auto",
-    "none": "none",
-    "custom": "custom",
-    "hardware_custom": "custom",
-    "hardware_custom_example": "custom",
-    "serial-board": "serial_board",
-    "serial_board": "serial_board",
-    "mqtt-pub": "mqtt_pub",
-    "mqtt_pub": "mqtt_pub",
-    "maestro-servo": "maestro_servo",
-    "maestro_servo": "maestro_servo",
-    "motor-hat": "motor_hat",
-    "motor_hat": "motor_hat",
-}
-
-HARDWARE_DEPENDENCIES: Final[dict[str, tuple[tuple[str, ...], str]]] = {
-    "adafruit_pwm": (("Adafruit_PCA9685",), "Adafruit-PCA9685"),
-    "cozmo": (("cozmo",), "cozmo"),
-    "gopigo2": (("gopigo",), "gopigo"),
-    "gopigo3": (("easygopigo3",), "easygopigo3"),
-    "l298n": (("RPi.GPIO",), "botparty-robot[gpio]"),
-    "maestro_servo": (("maestro",), "Maestro"),
-    "max7219": (("spidev",), "spidev"),
-    "mc33926": (("dual_mc33926_rpi",), "dual-mc33926-rpi"),
-    "mdd10": (("RPi.GPIO",), "botparty-robot[gpio]"),
-    "megapi_board": (("megapi",), "megapi"),
-    "motor_hat": (("Adafruit_MotorHAT",), "Adafruit-MotorHAT"),
-    "motozero": (("RPi.GPIO",), "botparty-robot[gpio]"),
-    "mqtt_pub": (("paho.mqtt.client",), "botparty-robot[mqtt]"),
-    "navq": (("mavsdk",), "mavsdk"),
-    "owi_arm": (("usb.core",), "botparty-robot[usb]"),
-    "pololu": (("pololu_drv8835_rpi",), "pololu-drv8835-rpi"),
-    "serial_board": (("serial",), "botparty-robot[serial]"),
-    "telly": (("serial",), "botparty-robot[serial]"),
-    "thunderborg": (("ThunderBorg", "ThunderBorg3"), "ThunderBorg"),
-    "vector": (("anki_vector",), "anki-vector"),
-}
-
-
-def missing_hardware_dependency(profile: str) -> tuple[tuple[str, ...], str] | None:
-    requirement = HARDWARE_DEPENDENCIES.get(profile)
-    if requirement is None:
-        return None
-    modules, package = requirement
-    for module in modules:
-        try:
-            if importlib.util.find_spec(module) is not None:
-                return None
-        except (ImportError, ModuleNotFoundError, ValueError):
-            continue
-    return modules, package
-
-
-def normalize_profile_name(name: str) -> str:
-    key = name.strip().lower().replace("/", "_")
-    return PROFILE_ALIASES.get(key, key.replace("-", "_"))
-
-
-def _auto_detect_profile(config: RobotConfig) -> str:
-    explicit = str(config.hardware.options.get("auto_profile", "")).strip()
-    if explicit:
-        logger.warning("hardware auto_profile is an explicit operator choice, not device detection")
-        return normalize_profile_name(explicit)
-
-    logger.warning("No verified hardware identity was configured; auto mode selected none")
-    return "none"
+from .base import BaseHardware, HardwareError, LoggingHardware
 
 
 def create_hardware(config: RobotConfig) -> BaseHardware:
-    requested = normalize_profile_name(config.hardware.type)
-    profile = _auto_detect_profile(config) if requested == "auto" else requested
+    """Open the configured hardware with the motors stopped, or raise HardwareError."""
+    # The GPIO library writes a small file into the current folder unless told otherwise.
+    os.environ.setdefault("LG_WD", tempfile.gettempdir())
+    kind = config.hardware.type
+    adapter: BaseHardware
+    try:
+        if kind == "l298n":
+            from .l298n import HardwareAdapter as L298N
 
-    if requested == "auto":
-        logger.info("Hardware auto-detection selected profile=%s", profile)
+            adapter = L298N(config)
+        elif kind == "serial":
+            from .serial import HardwareAdapter as Serial
 
-    missing = missing_hardware_dependency(profile)
-    if missing is not None:
-        modules, package = missing
-        raise RuntimeError(
-            f"hardware profile {profile!r} requires one of {', '.join(modules)}; install {package}"
-        )
+            adapter = Serial(config)
+        elif kind == "motor_hat":
+            from .motor_hat import HardwareAdapter as MotorHat
 
-    module = importlib.import_module(f".{profile}", package=__name__)
-    adapter: BaseHardware = module.HardwareAdapter(config)
-    adapter.start()
+            adapter = MotorHat(config)
+        elif kind == "custom":
+            from .custom import HardwareAdapter as Custom
+
+            adapter = Custom(config)
+        else:
+            adapter = LoggingHardware(config)
+        adapter.start()
+    except HardwareError:
+        raise
+    except Exception as exc:
+        raise HardwareError(f"The hardware ({kind}) could not start: {exc}") from exc
     return adapter
 
 
-__all__ = [
-    "BaseHardware",
-    "create_hardware",
-    "missing_hardware_dependency",
-    "normalize_profile_name",
-]
+__all__ = ["BaseHardware", "HardwareError", "LoggingHardware", "create_hardware"]

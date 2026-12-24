@@ -1,130 +1,83 @@
-"""Adafruit Motor HAT adapter."""
+"""Adafruit Motor HAT and its copies (PCA9685 chip on I2C)."""
 
 from __future__ import annotations
 
-import os
+import time
 from typing import Any
 
-from ..config import RobotConfig
-from .base import BaseHardware
-from .common import optional_import
+from .base import BaseHardware, HardwareError
+from .common import canonical_command
+
+# motor number: (speed channel, forward channel, backward channel), as in Adafruit's MotorKit
+CHANNELS = {1: (8, 9, 10), 2: (13, 11, 12), 3: (2, 3, 4), 4: (7, 5, 6)}
+DIRECTIONS = {"forward": (1, 1), "backward": (-1, -1), "left": (-1, 1), "right": (1, -1)}
+
+MODE1, FIRST_CHANNEL, ALL_OFF, PRESCALE = 0x00, 0x06, 0xFD, 0xFE
+FULL = 4096
 
 
 class HardwareAdapter(BaseHardware):
-    supported_commands = (
-        "forward",
-        "backward",
-        "left",
-        "right",
-        "lift_up",
-        "lift_down",
-        "open",
-        "close",
-        "stop",
-    )
-    motion_commands = supported_commands[:-1]
     profile_name = "motor_hat"
-    description = "Adafruit Motor HAT adapter with optional accessory channels"
-
-    def __init__(self, config: RobotConfig) -> None:
-        super().__init__(config)
-        self.module = optional_import("Adafruit_MotorHAT", "Adafruit_MotorHAT")
-        self.mh: Any | None = None
-        self.drive_speed = self.option_int("drive_speed", 180)
-        self.turn_speed = self.option_int("turn_speed", 180)
-        self.drive_time = self.option_float("drive_time", 0.35)
-        self.turn_time = self.option_float("turn_time", 0.2)
-        self.left_motors = self.option_pins("left_motors") or [1, 2]
-        self.right_motors = self.option_pins("right_motors") or [3, 4]
-        self.up_motor = self.option_int("up_motor", 0)
-        self.open_motor = self.option_int("open_motor", 0)
+    bus: Any = None
 
     def setup(self) -> None:
-        if self.module is None:
-            return
-        address = self.options.get("address", 0x60)
-        address = int(str(address), 16) if isinstance(address, str) else int(address)
-        i2c_bus = self.options.get("i2c_bus")
-        if i2c_bus is None and os.path.exists("/dev/i2c-1"):
-            i2c_bus = 1
-        if i2c_bus is not None:
-            self.mh = self.module.Adafruit_MotorHAT(addr=address, i2c_bus=int(i2c_bus))
-            return
-        self.mh = self.module.Adafruit_MotorHAT(addr=address)
+        try:
+            from smbus2 import SMBus
+        except ImportError:
+            raise HardwareError(
+                "The I2C library is missing. Run the BotParty install command again."
+            ) from None
+        self.address = self.options["address"]
+        try:
+            self.bus = SMBus(1)
+        except FileNotFoundError:
+            raise HardwareError(
+                "I2C is disabled. Run: sudo raspi-config > Interface Options > I2C, then reboot."
+            ) from None
+        except PermissionError:
+            raise HardwareError(
+                "No permission for I2C. Fix: sudo usermod -aG i2c botparty, then reboot."
+            ) from None
+        try:
+            self._write(ALL_OFF, 0x10)
+            self._write(MODE1, 0x10)  # sleep, only then the frequency can be set
+            self._write(PRESCALE, 3)  # about 1600 Hz
+            self._write(MODE1, 0x20)  # awake, registers count up by themselves
+            time.sleep(0.005)
+        except OSError:
+            self.bus.close()
+            raise HardwareError(
+                f"No Motor HAT at address 0x{self.address:02x}. Check that it sits firmly on "
+                "the pins and has power."
+            ) from None
 
-    def _motor(self, channel: int) -> Any | None:
-        if self.mh is None:
-            return None
-        if channel < 1 or channel > 4:
-            return None
-        return self.mh.getMotor(channel)
+    def _write(self, register: int, value: int) -> None:
+        self.bus.write_byte_data(self.address, register, value)
 
-    def _apply(self, channels: list[int], direction: int, speed: int) -> None:
-        for channel in channels:
-            motor = self._motor(channel)
-            if motor is None:
-                continue
+    def _channel(self, channel: int, level: int) -> None:
+        """level: 0 is off, FULL is always on."""
+        on, off = (FULL, 0) if level >= FULL else (0, level or FULL)
+        data = [on & 0xFF, on >> 8, off & 0xFF, off >> 8]
+        self.bus.write_i2c_block_data(self.address, FIRST_CHANNEL + 4 * channel, data)
 
-            def apply(current_motor: Any = motor) -> None:
-                current_motor.setSpeed(speed)
-                current_motor.run(direction)
-
-            self.guarded_write(apply)
-
-    def _release_all(self) -> None:
-        if self.mh is None:
-            return
-        for channel in range(1, 5):
-            motor = self.mh.getMotor(channel)
-            motor.run(self.module.Adafruit_MotorHAT.RELEASE)
-
-    def _pulse(
-        self, left_direction: int, right_direction: int, speed: int, duration: float
-    ) -> None:
-        if self.mh is None:
-            return
-        self._apply(self.left_motors, left_direction, speed)
-        self._apply(self.right_motors, right_direction, speed)
-        self.interruptible_sleep(duration)
-        self._release_all()
-
-    def _pulse_single(self, channel: int, direction: int, speed: int, duration: float) -> None:
-        motor = self._motor(channel)
-        if motor is None:
-            return
-
-        def apply() -> None:
-            motor.setSpeed(speed)
-            motor.run(direction)
-
-        self.guarded_write(apply)
-        self.interruptible_sleep(duration)
-        motor.run(self.module.Adafruit_MotorHAT.RELEASE)
+    def _motor(self, number: int, direction: int, percent: int) -> None:
+        speed, forward, backward = CHANNELS[number]
+        self._channel(backward if direction > 0 else forward, 0)
+        self._channel(forward if direction > 0 else backward, FULL)
+        self._channel(speed, FULL * percent // 100)
 
     def on_command(self, command: str, value: Any = None) -> None:
-        if self.mh is None or self.module is None:
-            self.log.info("command=%s value=%s", command, value)
-            return
-
-        mh = self.module.Adafruit_MotorHAT
-        if self.matches(command, "forward"):
-            self._pulse(mh.FORWARD, mh.FORWARD, self.drive_speed, self.drive_time)
-        elif self.matches(command, "backward"):
-            self._pulse(mh.BACKWARD, mh.BACKWARD, self.drive_speed, self.drive_time)
-        elif self.matches(command, "left"):
-            self._pulse(mh.BACKWARD, mh.FORWARD, self.turn_speed, self.turn_time)
-        elif self.matches(command, "right"):
-            self._pulse(mh.FORWARD, mh.BACKWARD, self.turn_speed, self.turn_time)
-        elif self.matches(command, "lift_up") and self.up_motor:
-            self._pulse_single(self.up_motor, mh.FORWARD, self.turn_speed, self.turn_time)
-        elif self.matches(command, "lift_down") and self.up_motor:
-            self._pulse_single(self.up_motor, mh.BACKWARD, self.turn_speed, self.turn_time)
-        elif self.matches(command, "open") and self.open_motor:
-            self._pulse_single(self.open_motor, mh.FORWARD, self.turn_speed, self.turn_time)
-        elif self.matches(command, "close") and self.open_motor:
-            self._pulse_single(self.open_motor, mh.BACKWARD, self.turn_speed, self.turn_time)
-        elif self.matches(command, "stop"):
+        name = canonical_command(command)
+        if name == "stop":
             self.emergency_stop()
+            return
+        percent = self.options["turn_speed" if name in {"left", "right"} else "speed"]
+        for side, direction in zip(("left_motors", "right_motors"), DIRECTIONS[name], strict=True):
+            for number in self.options[side]:
+                self._motor(number, direction, percent)
 
     def emergency_stop(self) -> None:
-        self._release_all()
+        self._write(ALL_OFF, 0x10)
+
+    def release(self) -> None:
+        self.bus.close()
