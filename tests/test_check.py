@@ -76,8 +76,8 @@ def test_missing_camera_and_two_cameras() -> None:
     computer.found_cameras = []
     assert not check._check_camera(CameraConfig(), computer).ok
     assert "ribbon cable" in check._check_camera(CameraConfig(device="pi"), computer).fix
-    computer.found_cameras = [OTHER_CAMERA, Device("pi", "Pi camera (imx708)")]
-    assert check._check_camera(CameraConfig(device="pi"), computer).text.endswith("(imx708)")
+    computer.found_cameras = [OTHER_CAMERA, Device("pi", "Pi camera")]
+    assert check._check_camera(CameraConfig(device="pi"), computer).text.endswith("Pi camera")
 
 
 def test_motor_problems(tmp_path: Path, monkeypatch) -> None:

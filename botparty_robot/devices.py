@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from .audio import DeviceKind, list_alsa_devices
+from .camera import has_pi_camera, list_cameras
 from .config import RobotConfig
 
 SERVICE = "botparty-robot"
@@ -21,8 +22,6 @@ UNIT = f"{SERVICE}.service"
 I2C_BUS = Path("/dev/i2c-1")
 I2C_SLAVE = 0x0703
 MOTOR_HAT_ADDRESS = 0x60
-# Video nodes of the Pi that are not cameras you can open directly.
-NOT_A_CAMERA = ("bcm2835-", "pispbe", "rpi-", "rpivid", "unicam", "rp1-cfe")
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,25 +89,8 @@ class Computer:
     # Cameras
 
     def cameras(self) -> list[Device]:
-        found: list[Device] = []
-        links = {
-            link.resolve(): str(link) for link in sorted(Path("/dev/v4l/by-id").glob("*-index0"))
-        }
-        nodes = Path("/sys/class/video4linux").glob("video*")
-        for node in sorted(nodes, key=lambda item: int(item.name.removeprefix("video") or 0)):
-            with contextlib.suppress(OSError):
-                name = (node / "name").read_text(encoding="utf-8").strip()
-                first = (node / "index").read_text(encoding="ascii").strip() == "0"
-                path = Path("/dev") / node.name
-                if first and path.exists() and not name.startswith(NOT_A_CAMERA):
-                    # Webcams repeat their name: "HD Webcam C270: HD Webcam C270"
-                    found.append(Device(links.get(path, str(path)), name.split(":")[0].strip()))
-        if shutil.which("rpicam-hello"):
-            listing = _output("rpicam-hello", "--list-cameras")
-            sensor = re.search(r"^\d+ : (\S+)", listing, re.MULTILINE)
-            if sensor:
-                found.append(Device("pi", f"Pi camera ({sensor.group(1)})"))
-        return found
+        found = [Device(path, name) for path, name in list_cameras()]
+        return [*found, Device("pi", "Pi camera")] if has_pi_camera() else found
 
     def camera_works(self, device: str) -> bool:
         if device == "pi":
