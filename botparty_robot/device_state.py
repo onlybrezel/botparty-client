@@ -8,8 +8,6 @@ import secrets
 import stat
 from pathlib import Path
 
-from .config import StateConfig
-
 
 class DeviceStateError(RuntimeError):
     pass
@@ -152,18 +150,6 @@ def validate_private_regular_file(path: Path, *, exact_mode: int | None = None) 
     return metadata
 
 
-def resolve_state_directory(config: StateConfig) -> Path:
-    if config.directory is not None:
-        return config.directory.expanduser().resolve()
-    configured = os.getenv("BOTPARTY_STATE_DIR", "").strip()
-    if configured:
-        return Path(configured).expanduser().resolve()
-    xdg_state = os.getenv("XDG_STATE_HOME", "").strip()
-    if xdg_state:
-        return (Path(xdg_state).expanduser() / "botparty").resolve()
-    return (Path.home() / ".local" / "state" / "botparty").resolve()
-
-
 def _validate_key_file(path: Path) -> None:
     validate_private_regular_file(path, exact_mode=0o600)
 
@@ -179,8 +165,7 @@ def _read_key(path: Path) -> str:
     return value
 
 
-def load_or_create_device_key(config: StateConfig) -> tuple[str, Path]:
-    state_dir = resolve_state_directory(config)
+def load_or_create_device_key(state_dir: Path) -> tuple[str, Path]:
     try:
         state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         directory_stat = state_dir.stat()
@@ -196,7 +181,7 @@ def load_or_create_device_key(config: StateConfig) -> tuple[str, Path]:
     except OSError as exc:
         raise DeviceStateError(f"cannot create state directory: {state_dir}") from exc
 
-    key_path = state_dir / config.device_key_file
+    key_path = state_dir / "device-key"
     lock_path = state_dir / ".device-key.lock"
     lock_fd = os.open(lock_path, os.O_WRONLY | os.O_CREAT | os.O_CLOEXEC, 0o600)
     try:
