@@ -44,6 +44,7 @@ class ServerConfig:
     claim_token: str = field(default="", repr=False)
     url: str = DEFAULT_URL
     allow_insecure: bool = False
+    device_key: str = field(default="", repr=False)  # not a setting, filled in at the start
 
 
 @dataclass
