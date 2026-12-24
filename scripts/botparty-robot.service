@@ -2,6 +2,7 @@
 Description=BotParty robot
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=notify
@@ -12,11 +13,12 @@ WorkingDirectory=/etc/botparty
 Environment=BOTPARTY_STATE_DIR=/var/lib/botparty PYTHONUNBUFFERED=1
 ExecStart=/opt/botparty/current/bin/botparty-robot
 Restart=on-failure
-RestartSec=5
+# Soon, because the motors may still be on after a crash. The start stops them.
+RestartSec=1
 # 2: the settings are wrong, starting again would not help
 RestartPreventExitStatus=2
 NotifyAccess=main
-WatchdogSec=60
+WatchdogSec=20
 TimeoutStartSec=120
 TimeoutStopSec=25
 NoNewPrivileges=yes

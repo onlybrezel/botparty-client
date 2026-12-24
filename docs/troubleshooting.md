@@ -38,7 +38,8 @@ If the setup questions did not appear, run `sudo botparty-robot setup`.
 - Has somebody pressed the emergency stop? Allow driving again in the dashboard.
 - **A wheel turns the wrong way:** run setup again. The motor test corrects it.
 - **The Pi restarts when the motors start:** give the Pi its own power supply.
-- **Arduino:** close the Serial Monitor of the Arduino IDE. The baud rate must match the sketch.
+- **Arduino:** close the Serial Monitor of the Arduino IDE. The sketch must use `Serial.begin(115200)`, or set
+  the same `baud_rate` in the [settings](configuration.md#motors).
 - **Motor HAT:** I2C must be on. Run `sudo raspi-config`, then Interface Options > I2C.
 
 ## The robot does not talk

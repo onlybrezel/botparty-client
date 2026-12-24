@@ -12,6 +12,7 @@ from __future__ import annotations
 import importlib.util
 import inspect
 import logging
+import sys
 import traceback
 from collections.abc import Callable
 from pathlib import Path
@@ -79,6 +80,9 @@ class HardwareAdapter(BaseHardware):
         if spec is None or spec.loader is None:
             raise HardwareError(f"{self.file.name} must be a Python file ending in .py.")
         module = importlib.util.module_from_spec(spec)
+        folder = str(self.file.parent)  # robot.py can import other files next to it
+        if folder not in sys.path:
+            sys.path.append(folder)
         self._guard(spec.loader.exec_module, module)
         return module
 

@@ -14,7 +14,7 @@ A server on your own computer needs `url: http://localhost:3001` and `allow_inse
 `BOTPARTY_LOG_LEVEL=DEBUG` shows more. `BOTPARTY_CONFIG`, `BOTPARTY_CLAIM_TOKEN` and `BOTPARTY_STATE_DIR` replace
 the settings file, the token and the state folder.
 
-`scripts/check.sh` runs all checks: formatting, lint, types, links in the docs, forgotten secrets and tests.
+`scripts/check.sh` runs all checks: formatting, lint, types, links in the docs and tests.
 
 ## Where things are
 
@@ -25,7 +25,8 @@ the settings file, the token and the state folder.
 | `control.py` | commands, the time limit for movements and the emergency stop |
 | `gateway.py`, `ws_protocol.py` | messages from and to the website |
 | `hardware/` | motor drivers |
-| `tts/` | speech |
+| `camera.py`, `audio.py`, `client_media.py` | camera and microphone, sent to the video server |
+| `speech.py` | reads the chat aloud |
 | `wizard.py`, `check.py`, `report.py` | the commands `setup`, `check` and `report` |
 | `devices.py` | finds cameras, ports and sound devices, controls the service |
 | `scripts/install.sh` | install, update and go back |

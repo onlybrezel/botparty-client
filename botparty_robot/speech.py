@@ -10,8 +10,9 @@ import threading
 import time
 from typing import Any
 
-from ..audio import resolve_alsa_device
-from ..config import RobotConfig
+from .audio import resolve_alsa_device
+from .config import RobotConfig
+from .process_group import helper_environment
 
 logger = logging.getLogger("botparty.tts")
 
@@ -94,7 +95,11 @@ class Speech:
             if self._cancelled != started:
                 return b""
             process = self._process = subprocess.Popen(
-                command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+                command,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=helper_environment(),
             )
         try:
             output, error = process.communicate(data, timeout=SPEECH_TIMEOUT_SEC)
@@ -126,10 +131,3 @@ class Speech:
 
     def set_volume(self, level: int) -> None:
         self.volume = max(0, min(level, 100))
-
-
-def create_tts_profile(config: RobotConfig) -> Speech:
-    return Speech(config)
-
-
-__all__ = ["Speech", "create_tts_profile"]

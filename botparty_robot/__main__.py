@@ -95,6 +95,9 @@ def _setup(path: Path) -> int:
     from .devices import Computer
     from .wizard import RealTerminal, Wizard
 
+    # A closed terminal must not leave the wheels turning or the robot switched off.
+    for caught in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(caught, signal.default_int_handler)
     try:
         return 0 if Wizard(path, RealTerminal(), Computer()).run() else 1
     except (EOFError, KeyboardInterrupt):

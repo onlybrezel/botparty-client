@@ -49,6 +49,7 @@ def speed(robot, value):  # a slider or an XY pad sends a value
 - An XY pad sends `{"x": 10, "y": -20}`.
 - `setup(robot)` runs once at the start and `close(robot)` once at the end. Both are optional.
 - Wait with `robot.sleep(0.5)` instead of `time.sleep`. It ends at once when the robot is stopped.
+- `robot.py` can import other files that are next to it.
 - Your own settings under `hardware:` in `config.yaml` are in `robot.options`.
 
 ## Finished examples

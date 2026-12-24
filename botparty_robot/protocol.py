@@ -56,7 +56,6 @@ class ClaimResponse(WireModel):
 class ControlCommand(WireModel):
     command: str = Field(min_length=1, max_length=64)
     command_id: str | None = None
-    button_id: str | None = None
     value: Any = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 

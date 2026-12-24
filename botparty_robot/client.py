@@ -13,7 +13,6 @@ from typing import Any
 import aiohttp
 from pydantic import ValidationError
 
-from . import __version__, settings
 from .auth import AuthFailure, ClientAuthenticator
 from .client_media import Media
 from .client_state import logger, run_in_background
@@ -21,7 +20,6 @@ from .config import RobotConfig
 from .control import RobotControl
 from .diagnostics import LogStream
 from .gateway import GatewayConnection, websocket_url
-from .health import serve_health
 from .protocol import RemoteAction, RemoteActionsPayload, StreamPolicy
 from .server_api import ServerApi
 from .systemd import notify_systemd
@@ -37,7 +35,7 @@ class BotPartyClient:
         self.config = config
         self.control_disconnects = 0
         self.robot_auth_token = ""
-        self.log_stream = LogStream((settings.claim_token(config),))
+        self.log_stream = LogStream(config.server.claim_token)
         self._running = False
         self._stopping = asyncio.Event()
         self._loops: list[asyncio.Task[None]] = []
@@ -62,7 +60,7 @@ class BotPartyClient:
             on_emergency_change=self._send_telemetry_soon,
         )
         self._gateway = GatewayConnection(
-            websocket_url(settings.server_url(config)),
+            websocket_url(config.server.url),
             session=self._get_session,
             auth_token=lambda: self.robot_auth_token,
             running=lambda: self._running,
@@ -85,7 +83,6 @@ class BotPartyClient:
         self._start_loop("Commands", self.control.command_loop)
         self._start_loop("Speech", self.control.speech_loop)
         self._start_loop("Supervisor", self._supervisor_loop)
-        self._start_loop("Status page", lambda: serve_health(self._build_health_snapshot))
         self._start_loop("Reports", self.api.report_loop)
         self._start_loop("Logs", self.api.log_loop)
 
@@ -271,24 +268,4 @@ class BotPartyClient:
     async def _supervisor_loop(self) -> None:
         while True:
             await asyncio.sleep(1)
-            await self.control.retry_failed_stop()
-
-    # --- Local status page -------------------------------------------------------------
-
-    def _build_health_snapshot(self) -> dict[str, Any]:
-        safety = self.control.safety
-        return {
-            "clientVersion": __version__,
-            "robotId": self._robot_id,
-            "problem": self._last_claim_problem,
-            "controlConnected": self._gateway.connected,
-            "livekitConnected": self.media.connected,
-            "emergencyStopped": safety.emergency,
-            "stopFailed": self.control.stop_failed,
-            "commandsReceived": self.control.commands_received,
-            "controlDisconnects": self.control_disconnects,
-            "cameras": self.media.status(),
-        }
-
-
-__all__ = ["BotPartyClient"]
+            await self.control.retry_hardware()

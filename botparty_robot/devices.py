@@ -6,7 +6,6 @@ import contextlib
 import fcntl
 import re
 import shutil
-import subprocess
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -16,12 +15,13 @@ from typing import Any, Literal
 from .audio import DeviceKind, list_alsa_devices
 from .camera import has_pi_camera, list_cameras
 from .config import RobotConfig
+from .hardware.serial import usb_ports
+from .process_group import run_program
 
 SERVICE = "botparty-robot"
 UNIT = f"{SERVICE}.service"
 I2C_BUS = Path("/dev/i2c-1")
 I2C_SLAVE = 0x0703
-MOTOR_HAT_ADDRESS = 0x60
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,46 +36,29 @@ class ServiceState:
 
     state: Literal["online", "rejected", "offline", "starting", "stopped"]
     detail: str = ""
+    motors: str = ""  # why the motors did not start
 
 
-def _output(*command: str, timeout: float = 10) -> str:
-    try:
-        result = subprocess.run(
-            command,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            errors="replace",
-            timeout=timeout,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    return result.stdout
+def _output(*command: str) -> str:
+    return run_program(*command, timeout=10).stdout
 
 
-def _succeeds(*command: str, timeout: float) -> bool:
-    try:
-        result = subprocess.run(
-            command,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=timeout,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return result.returncode == 0
+def _succeeds(*command: str, timeout: float = 10) -> bool:
+    return run_program(*command, timeout=timeout).returncode == 0
 
 
-def read_service_state(active: str, status: str, last_log: str) -> ServiceState:
-    """Translate what systemd knows; the client reports its status there."""
+def read_service_state(active: str, status: str, log: str) -> ServiceState:
+    """Translate what systemd and the log know; the client reports its status there."""
+
+    # The message of a log line, without time, level and module.
+    errors = re.findall(r"\[ERROR\] [\w.]+: (.*)", log)
+    start = r"The motors (?:are ready|could not be started: (.*))"
+    motors = ["", *re.findall(start, log)][-1]
 
     if active not in {"active", "activating"}:
-        # The message of a log line, without time, level and module.
-        return ServiceState("stopped", re.sub(r"^.*?\[[A-Z]+\] [\w.]+: ", "", last_log).strip())
+        return ServiceState("stopped", errors[-1] if errors else "")
     if status == "Connected":
-        return ServiceState("online")
+        return ServiceState("online", motors=motors)
     if "rejected the token" in status:
         return ServiceState("rejected", status)
     if status in {"", "Connecting"}:
@@ -118,9 +101,7 @@ class Computer:
     # Motors
 
     def serial_ports(self) -> list[str]:
-        return [
-            str(port) for kind in ("ttyACM*", "ttyUSB*") for port in sorted(Path("/dev").glob(kind))
-        ]
+        return usb_ports()
 
     def i2c_enabled(self) -> bool:
         return I2C_BUS.exists()
@@ -152,30 +133,27 @@ class Computer:
     # Sound
 
     def sound_devices(self, kind: DeviceKind) -> list[Device]:
-        # The card name still fits after a reboot, the card number may not.
-        names = [device["short_name"] for device in list_alsa_devices(kind)]
-        return [Device(name, name) for name in dict.fromkeys(names)]
+        found = {device.card_id: device.name for device in list_alsa_devices(kind)}
+        return [Device(card_id, name) for card_id, name in found.items()]
 
     def speak(self, config: RobotConfig, text: str) -> None:
-        from .tts import create_tts_profile
+        from .speech import Speech
 
-        create_tts_profile(config).run_say(text)
+        Speech(config).run_say(text)
 
     # Service
 
     def has_service(self) -> bool:
-        return bool(shutil.which("systemctl")) and _succeeds(
-            "systemctl", "cat", SERVICE, timeout=10
-        )
+        return _succeeds("systemctl", "cat", SERVICE)
 
     def service_running(self) -> bool:
-        return _succeeds("systemctl", "is-active", "-q", SERVICE, timeout=10)
+        return _succeeds("systemctl", "is-active", "-q", SERVICE)
 
     def stop_service(self) -> None:
         _succeeds("systemctl", "stop", SERVICE, timeout=60)
 
     def start_service(self) -> bool:
-        _succeeds("systemctl", "reset-failed", SERVICE, timeout=10)
+        _succeeds("systemctl", "reset-failed", SERVICE)
         return _succeeds("systemctl", "enable", "-q", SERVICE, timeout=30) and _succeeds(
             "systemctl", "restart", SERVICE, timeout=60
         )
@@ -186,13 +164,10 @@ class Computer:
             *("-p", "ActiveState", "-p", "StatusText", "-p", "InvocationID"),
         )
         values = dict(line.split("=", 1) for line in shown.splitlines() if "=" in line)
-        errors = [""]
+        log = ""
         if invocation := values.get("InvocationID"):
             log = _output("journalctl", f"_SYSTEMD_INVOCATION_ID={invocation}", "-o", "cat")
-            errors += [line for line in log.splitlines() if "[ERROR]" in line]
-        return read_service_state(
-            values.get("ActiveState", ""), values.get("StatusText", ""), errors[-1]
-        )
+        return read_service_state(values.get("ActiveState", ""), values.get("StatusText", ""), log)
 
     def service_log(self) -> str:
         return _output(
@@ -223,4 +198,4 @@ class Motors:
             self._adapter.execute(SafetyController().issue_permit(), command)
             time.sleep(max(0.0, seconds - (time.monotonic() - started)))
         finally:
-            self._adapter.apply_emergency_stop()
+            self._adapter.emergency_stop()

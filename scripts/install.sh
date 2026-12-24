@@ -31,7 +31,7 @@ use() {
 # Start the robot and watch it for a while. A crash right after the start counts as a failure.
 starts() {
   systemctl reset-failed botparty-robot 2>/dev/null || true
-  systemctl restart botparty-robot || return 1
+  systemctl restart botparty-robot 2>/dev/null || return 1
   seconds=0
   while [ "$seconds" -lt 15 ]; do
     sleep 1

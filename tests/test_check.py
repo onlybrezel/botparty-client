@@ -112,6 +112,7 @@ def test_robot_file_problems_name_the_line(tmp_path: Path) -> None:
         (ServiceState("rejected"), "BotParty rejected the token."),
         (ServiceState("stopped", "It broke."), "The last message was: It broke."),
         (ServiceState("offline", "No answer."), "No answer."),
+        (ServiceState("online", motors="robot.py line 3: oops"), "Motors: robot.py line 3: oops"),
     ],
 )
 def test_service_problems(tmp_path: Path, state: ServiceState, expected: str) -> None:

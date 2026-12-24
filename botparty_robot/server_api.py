@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import aiohttp
 
-from . import __version__, settings
+from . import __version__
 from .client_state import logger
 from .protocol import MAX_MESSAGE_BYTES, parse_json
 from .ws_protocol import WS_EVENTS
@@ -76,7 +76,7 @@ class ServerApi:
         if not token:
             return None
         async with self._client._get_session().post(
-            f"{settings.server_url(self._client.config)}/api/v1/{path}",
+            f"{self._client.config.server.url}/api/v1/{path}",
             json=body,
             headers={"Authorization": f"Bearer {token}"},
             timeout=aiohttp.ClientTimeout(total=5),

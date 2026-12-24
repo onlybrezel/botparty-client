@@ -10,13 +10,12 @@ import os
 import re
 import shutil
 import struct
-import subprocess
 import time
 from collections.abc import AsyncGenerator, Collection
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .process_group import run_sandboxed, spawn_pipeline, stop_process
+from .process_group import run_program, spawn_pipeline, stop_process
 from .redaction import redact_text
 
 if TYPE_CHECKING:
@@ -86,10 +85,7 @@ def has_pi_camera() -> bool:
     tool = shutil.which("rpicam-hello") or shutil.which("libcamera-hello")
     if tool is None:
         return False
-    try:
-        result = run_sandboxed([tool, "--list-cameras"], timeout=10, capture_output=True, text=True)
-    except (OSError, subprocess.SubprocessError):
-        return False
+    result = run_program(tool, "--list-cameras", timeout=10)
     return re.search(r"^\s*0 : ", result.stdout + result.stderr, re.MULTILINE) is not None
 
 
@@ -113,15 +109,9 @@ def find_camera(device: str, taken: Collection[str] = ()) -> str:
 
 def _camera_formats(device: str) -> dict[str, str]:
     """The formats a camera offers, for example {"mjpeg": "640x480 1280x720"}."""
-    try:
-        result = run_sandboxed(
-            ["ffmpeg", "-hide_banner", "-f", "v4l2", "-list_formats", "all", "-i", device],
-            timeout=10,
-            capture_output=True,
-            text=True,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return {}
+    result = run_program(
+        *("ffmpeg", "-hide_banner", "-f", "v4l2", "-list_formats", "all", "-i", device), timeout=10
+    )
     lines = re.findall(
         r"(?:Raw|Compressed)\s*:\s*(\S+)\s*:.*?:\s*(\d.*|\{.*)$", result.stderr, re.M
     )
@@ -141,12 +131,9 @@ def _encoder_works(encoder: str, size: str, fps: int) -> bool:
     """Encode a few pictures: many boards list an encoder that they do not have."""
     if encoder not in _working_encoders:
         source = f"testsrc2=size={size}:rate={fps}"
-        command = ["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", source]
+        command = ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", source]
         command += ["-frames:v", "10", "-pix_fmt", "yuv420p", "-c:v", encoder, "-f", "null", "-"]
-        try:
-            _working_encoders[encoder] = run_sandboxed(command, timeout=10).returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            _working_encoders[encoder] = False
+        _working_encoders[encoder] = run_program(*command, timeout=10).returncode == 0
     return _working_encoders[encoder]
 
 

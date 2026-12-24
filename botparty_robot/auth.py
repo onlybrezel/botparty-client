@@ -9,7 +9,6 @@ from urllib.parse import urlsplit
 
 import aiohttp
 
-from . import settings
 from .config import RobotConfig
 from .protocol import MAX_CLAIM_RESPONSE_BYTES, ClaimResponse, StreamPolicy, parse_json
 
@@ -51,12 +50,12 @@ class ClientAuthenticator:
 
     async def claim(self) -> AuthResult | AuthFailure:
         body: dict[str, object] = {
-            "claimToken": settings.claim_token(self._config),
-            "deviceKey": settings.device_key(self._config),
+            "claimToken": self._config.server.claim_token,
+            "deviceKey": self._config.server.device_key,
         }
         try:
             async with self._session().post(
-                f"{settings.server_url(self._config)}/api/v1/robots/claim",
+                f"{self._config.server.url}/api/v1/robots/claim",
                 json=body,
                 timeout=aiohttp.ClientTimeout(total=10),
                 allow_redirects=False,
@@ -78,7 +77,7 @@ class ClientAuthenticator:
             return AuthFailure("bad_response", "The BotParty server sent an unreadable answer.")
         try:
             livekit_url = clean_livekit_url(
-                claim.livekit_url, allow_insecure=settings.allow_insecure(self._config)
+                claim.livekit_url, allow_insecure=self._config.server.allow_insecure
             )
         except ValueError as exc:
             return AuthFailure("bad_response", str(exc))
