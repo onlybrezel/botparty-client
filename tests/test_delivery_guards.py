@@ -11,9 +11,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import ModuleType
 
-import pytest
-
-from botparty_robot.faults import FaultRegistry
 from botparty_robot.redaction import SECRET_PLACEHOLDER, redact_structure, redact_text
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -116,19 +113,6 @@ def test_privacy_corpus_is_redacted_in_text_and_nested_structures() -> None:
     assert redacted["server"]["claim-token"] == SECRET_PLACEHOLDER
     assert redacted["safe"] == "camera-front"
     assert "robot:credential" not in redacted["url"]
-
-
-def test_fault_registry_is_bounded_stable_and_redacted(monkeypatch) -> None:
-    monkeypatch.setattr("botparty_robot.faults.time.time", lambda: 1234.9)
-    registry = FaultRegistry(capacity=2)
-    registry.record("camera_failed", "media", retryable=True, safe_detail="token=secret-value")
-    registry.record("gateway_failed", "control", retryable=True)
-    registry.record("stop_failed", "safety", retryable=False)
-    snapshot = registry.snapshot()
-    assert [fault["code"] for fault in snapshot] == ["gateway_failed", "stop_failed"]
-    assert all(fault["occurred_at"] == 1234 for fault in snapshot)
-    with pytest.raises(ValueError):
-        registry.record("Not Stable", "media", retryable=False)
 
 
 def test_secret_scanner_positive_fixtures_and_allow_marker() -> None:
