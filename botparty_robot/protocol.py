@@ -12,7 +12,6 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.alias_generators import to_camel
 
 MAX_MESSAGE_BYTES = 64 * 1024
-MAX_CLAIM_RESPONSE_BYTES = 128 * 1024
 
 
 def parse_json(raw: str | bytes) -> Any:
@@ -43,6 +42,9 @@ class WireModel(BaseModel):
 class StreamPolicy(WireModel):
     target_bitrate_kbps: int | None = None
     active_camera_id: str | None = None
+    send_cameras: str | None = None  # ALL, or ONE for only the active camera
+    pictures: dict[str, str] = Field(default_factory=dict)  # camera id: a name from PICTURES
+    efficiency_mode: bool = True  # pause the video while nobody is watching
 
 
 class ClaimResponse(WireModel):

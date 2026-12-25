@@ -58,9 +58,9 @@ the install script.
 5. Commit, then publish:
 
    ```bash
-   git tag v0.3.0
-   git push origin main v0.3.0
-   gh release create v0.3.0 dist/* --generate-notes
+   git tag v0.4.0
+   git push origin main v0.4.0
+   gh release create v0.4.0 dist/* --generate-notes
    ```
 
 The install command always fetches the newest release, so do not mark it as a prerelease.

@@ -12,6 +12,7 @@ import shutil
 import struct
 import time
 from collections.abc import AsyncGenerator, Collection
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -36,15 +37,36 @@ _FFMPEG_NOISE = re.compile(
     re.IGNORECASE,
 )
 _working_encoders: dict[str, bool] = {}
+# The choices on the website: largest width and height, pictures per second, kbit/s
+PICTURES = {
+    "DATA_SAVER": (640, 360, 20, 500),
+    "SMOOTH": (864, 480, 30, 2500),
+    "BALANCED": (1280, 720, 25, 2000),
+    "SHARP": (1920, 1080, 30, 5000),
+}
 
 
 class CameraError(Exception):
     """The camera gives no picture. The text is meant for the user."""
 
 
+NUMBERED = "/dev/video"  # these numbers can change with every start
+
+
 def list_cameras() -> list[tuple[str, str]]:
-    """Every USB or V4L2 camera as (stable device path, name)."""
-    names = [str(path) for path in sorted(Path("/dev/v4l/by-id").glob("*"))]
+    """Every USB or V4L2 camera as (stable device path, name).
+
+    The name by ID follows a camera to another socket. Two equal cameras without a serial number
+    share one ID, so then the name of the socket is used.
+    """
+    cameras = _cameras_from("by-id")
+    if any(device.startswith(NUMBERED) for device, _name in cameras):
+        return _cameras_from("by-path")
+    return cameras
+
+
+def _cameras_from(folder: str) -> list[tuple[str, str]]:
+    names = [str(path) for path in sorted(Path("/dev/v4l", folder).glob("*"))]
     numbered = [path for path in Path("/dev").glob("video*") if path.name[5:].isdigit()]
     names += [str(path) for path in sorted(numbered, key=lambda path: int(path.name[5:]))]
     cameras: dict[str, tuple[str, str]] = {}
@@ -120,6 +142,27 @@ def _camera_formats(device: str) -> dict[str, str]:
     return dict(lines)
 
 
+def closest_size(offered: str, width: int, height: int) -> tuple[int, int] | None:
+    """The largest offered size within the limit. Wide, unless that is much smaller."""
+    sizes = [(int(w), int(h)) for w, h in re.findall(r"(\d+)x(\d+)", offered)]
+    fitting = [(w, h) for w, h in sizes if w * h <= width * height and w % 2 == h % 2 == 0]
+    wide = [(w, h) for w, h in fitting if abs(w / h - 16 / 9) < 0.05]
+    largest = max(fitting, key=lambda size: size[0] * size[1], default=None)
+    widest = max(wide, key=lambda size: size[0] * size[1], default=None)
+    if largest and widest and widest[0] * widest[1] * 2 >= largest[0] * largest[1]:
+        return widest
+    return largest
+
+
+def _damage_is_visible() -> bool:
+    """False if the kernel drops damaged pictures itself, then nobody can count them."""
+    try:
+        text = Path("/sys/module/uvcvideo/parameters/nodrop").read_text(encoding="utf-8")
+    except OSError:
+        return True
+    return text.strip() != "0"
+
+
 def _has_pi_encoder() -> bool:
     """True on a Pi 4 and older. The Pi 5 has no H.264 hardware."""
     for path in Path("/sys/class/video4linux").glob("*/name"):
@@ -150,14 +193,23 @@ def _encoder_works(encoder: str, size: str, fps: int) -> bool:
 class CameraStream:
     """One camera. ``frames()`` runs until the picture stops or ``stop()`` is called."""
 
-    def __init__(self, settings: CameraConfig, taken: Collection[str] = ()) -> None:
+    def __init__(
+        self, settings: CameraConfig, taken: Collection[str] = (), closest: bool = False
+    ) -> None:
         self.settings = settings
+        self.damaged = 0  # pictures that broke on the way from the camera
+        self.counts_damage = False
+        self._clock = 0.0  # wall clock minus monotonic clock at the start of ffmpeg
+        self._closest = closest  # width and height are a limit, take what the camera offers
         self.device = settings.device
         self.encoder = ""
+        self._choice: tuple[str, str] | None = None  # kept until something goes wrong
         self._taken = taken
-        self._encode_always = False  # the camera's own H.264 turned out to be unusable
+        # The camera's own H.264 cannot be turned, or it turned out to be unusable.
+        self._encode_always = settings.rotate != 0
         self._process: asyncio.subprocess.Process | None = None
         self._stopping = False
+        self._forget_choice = False
 
     @property
     def size(self) -> str:
@@ -168,15 +220,30 @@ class CameraStream:
         if shutil.which("ffmpeg") is None:
             raise CameraError("ffmpeg is not installed. Run: sudo apt install ffmpeg")
         self.device = find_camera(self.settings.device, self._taken)
+        self.counts_damage = self.device not in {"pi", "test"} and _damage_is_visible()
         wanted = self.settings.encoder
+        if wanted == "copy" and self.settings.rotate:
+            wanted = "auto"
+        if self.device == "pi" and self._closest and self.settings.width % 128:
+            # A Pi 5 fills up the rows of other widths, and ffmpeg would show stripes.
+            width = self.settings.width // 128 * 128
+            self.settings = replace(self.settings, width=width, height=width * 9 // 16)
         if self.device == "pi" and wanted in {"auto", "copy"}:
             fits = self.settings.width <= 1920 and self.settings.height <= 1088
             return "", "rpicam" if fits and _has_pi_encoder() else "libx264"
         input_format = {"MJPG": "mjpeg", "YUYV": "yuyv422", "H264": "h264"}.get(
             self.settings.fourcc or "", ""
         )
-        if self.device not in {"pi", "test"} and not input_format:
+        formats: dict[str, str] = {}
+        if self.device not in {"pi", "test"} and (self._closest or not input_format):
             formats = _camera_formats(self.device)
+        if self._closest and formats:
+            own = "h264" in formats and wanted in {"auto", "copy"} and not self._encode_always
+            offered = formats.get(input_format or ("h264" if own else "mjpeg"))
+            offered = offered or " ".join(formats.values())
+            if size := closest_size(offered, self.settings.width, self.settings.height):
+                self.settings = replace(self.settings, width=size[0], height=size[1])
+        if self.device not in {"pi", "test"} and not input_format:
             own_h264 = self.size in formats.get("h264", "").split()
             if wanted == "copy" or (wanted == "auto" and own_h264 and not self._encode_always):
                 return "h264", "copy"
@@ -197,8 +264,8 @@ class CameraStream:
         width, height = str(self.settings.width), str(self.settings.height)
         fps = str(self.settings.fps)
         commands = []
-        ffmpeg = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-fflags", "nobuffer"]
-        ffmpeg += ["-flags", "low_delay"]
+        ffmpeg = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "repeat+level+warning"]
+        ffmpeg += ["-fflags", "nobuffer", "-flags", "low_delay"]
         if self.device == "test":
             ffmpeg += ["-re", "-f", "lavfi", "-i", f"testsrc2=size={self.size}:rate={fps}"]
         elif self.device == "pi":
@@ -207,6 +274,8 @@ class CameraStream:
                 raise CameraError("rpicam-vid is not installed. Run: sudo apt install rpicam-apps")
             pi = [tool, "--verbose=0", "-t", "0", "--nopreview", "--flush", "-o", "-"]
             pi += ["--width", width, "--height", height, "--framerate", fps]
+            if self.settings.rotate:
+                pi += ["--rotation", str(self.settings.rotate)]
             if encoder == "rpicam":
                 pi += ["--codec", "h264", "--profile", "baseline", "--level", "4", "--inline"]
                 pi += ["--intra", fps, "--bitrate", f"{bitrate}kbps", "--save-pts", "/dev/stdout"]
@@ -230,12 +299,15 @@ class CameraStream:
                 # An encoder that is too slow would stay a second behind the camera: of pictures
                 # older than 0.3 s only every fourth is encoded.
                 ffmpeg.insert(1, "-copyts")
-                age = f"RTCTIME/1000000-{time.time() - time.monotonic():.3f}-T"
+                self._clock = time.time() - time.monotonic()
+                age = f"RTCTIME/1000000-{self._clock:.3f}-T"
                 filters.append(f"setpts='if(between({age},0.3,5)*mod(N,4),0/0,PTS)'")
                 filters.append("select='not(isnan(pts))'")
             fit = f"scale={width}:{height}:force_original_aspect_ratio=decrease:flags=fast_bilinear"
             if self.device != "pi":
                 filters += [fit, f"pad={width}:{height}:-1:-1"]
+                if self.settings.rotate:
+                    filters += ["hflip", "vflip"]
             # One tick per picture. The encoder takes the frame rate from it to spend the bitrate.
             filters += [f"settb=1/{fps}", "setpts=N", "format=yuv420p"]
             ffmpeg += ["-vf", ",".join(filters), "-c:v", encoder]
@@ -253,15 +325,20 @@ class CameraStream:
     async def frames(self, bitrate: int) -> AsyncGenerator[tuple[bytes, bool]]:
         """Yield (H.264 frame, is keyframe), starting with a keyframe."""
         self._stopping = False
-        input_format, self.encoder = await asyncio.to_thread(self._choose)
+        # Asking the camera takes a second, which a viewer would wait for after a pause.
+        choice, self._choice = self._choice, None
+        input_format, self.encoder = choice or await asyncio.to_thread(self._choose)
         if self._stopping:
             return
         commands = self._commands(input_format, self.encoder, bitrate)
         process = await spawn_pipeline(commands, OUTPUT_BUFFER_BYTES)
+        if self._stopping:  # stopped while the programs were starting
+            await stop_process(process)
+            return
         self._process = process
         assert process.stdout is not None and process.stderr is not None
         errors: list[str] = []
-        error_reader = asyncio.create_task(_collect_errors(process.stderr, errors))
+        error_reader = asyncio.create_task(self._collect_errors(process.stderr, errors))
         failure = ""
         count = 0
         try:
@@ -276,8 +353,12 @@ class CameraStream:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(error_reader, 1)
         if self._stopping:
+            if count and not self._forget_choice:
+                self._choice = input_format, self.encoder
+            self._forget_choice = False
             return
-        if self.encoder == "h264_v4l2m2m" and self.settings.encoder == "auto" and not count:
+        broken = not count and any("h264_v4l2m2m" in line for line in errors)
+        if self.encoder == "h264_v4l2m2m" and self.settings.encoder == "auto" and broken:
             _working_encoders[self.encoder] = False  # next time with libx264
         raise CameraError(failure or explain(self.device, errors))
 
@@ -292,6 +373,11 @@ class CameraStream:
         need_keyframe = True
         buffer = bytearray()
         while chunk := await _read(stream, NO_PICTURE_SECONDS):
+            if self._clock and abs(time.time() - time.monotonic() - self._clock) > 0.2:
+                # ffmpeg would take every picture for an old one, or no old one for old.
+                logger.info("The clock was set, starting camera %s again", self.device)
+                self.stop()
+                return
             buffer += chunk
             waiting = split(buffer)
             while len(waiting) > most_waiting and (chunk := await _read(stream, 0.01, b"")):
@@ -315,7 +401,7 @@ class CameraStream:
                 too_much = seconds > 5 and received * 8 / 1000 / seconds > bitrate * 1.5
                 if too_much or now - last_keyframe > MAX_KEYFRAME_GAP_SECONDS:
                     logger.info("The H.264 of camera %s does not fit, encoding it", self.device)
-                    self._encode_always = True
+                    self._encode_always = self._forget_choice = True
                     self.stop()
                     return
             if len(waiting) > most_waiting:
@@ -328,18 +414,24 @@ class CameraStream:
                     need_keyframe = False
                     yield data, keyframe
 
+    async def _collect_errors(self, stream: asyncio.StreamReader, lines: list[str]) -> None:
+        """Keep the last errors and count the damaged pictures among the warnings."""
+        rest = ""
+        while chunk := await stream.read(4096):
+            *complete, rest = (rest + chunk.decode("utf-8", errors="replace")).split("\n")
+            self.damaged += sum("corrupted data" in line for line in complete)
+            lines += [f"{line}\n" for line in complete if "[warning]" not in line]
+            del lines[:-40]
+            rest = rest[-4096:]
+        if rest:
+            lines.append(rest)
+
     def stop(self) -> None:
         """End ``frames()`` without an error."""
         self._stopping = True
         if self._process is not None:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(self._process.pid, 9)
-
-
-async def _collect_errors(stream: asyncio.StreamReader, lines: list[str]) -> None:
-    while chunk := await stream.read(4096):
-        text = ("".join(lines) + chunk.decode("utf-8", errors="replace"))[-8192:]
-        lines[:] = text.splitlines(keepends=True)
 
 
 async def _read(

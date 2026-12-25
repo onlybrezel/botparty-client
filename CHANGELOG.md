@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.4.0
+
+- The website can choose the picture of each camera (Smooth, Balanced, Sharp or Data saver) and whether all
+  cameras are sent or only one. Without a choice, the settings file counts as before.
+- The robot reports how many pictures per second each camera really delivers and how many were damaged on the
+  USB connection.
+- Setup can use all connected cameras at once and asks for a name for each.
+- The website says why a camera shows no picture.
+- A camera that is busy at the start no longer switches off the hardware encoder.
+- After the clock was set, the video no longer stays at a quarter of its pictures.
+- The claim token is now called connection code, as on the website. The settings file keeps `claim_token`.
+- Efficiency mode: the camera and the microphone rest while nobody is watching and start again when someone opens
+  the room. It is on by default. Turn it off on the website under **Advanced**.
+- `rotate: 180` turns the picture of a camera that is mounted upside down.
+- A slider with the command `speed` changes the speed of the Motor HAT.
+- The website tells the owner why the motors do not work.
+- Setup asks for the language of the chat, and goes back to the list when the speaker test fails.
+- `check` finds a speaker or microphone that is not connected and waits for a robot that has just started.
+- Libraries for your own `robot.py` can be installed so that they stay after an update.
+- Fixed: after a restart or an update, the website could show an emergency stop that nobody had pressed.
+- Fixed: the live log on the website ended after about 15 minutes.
+- Fixed: two equal webcams could change places after a restart. Choose them once more in setup.
+- Fixed: a USB speaker that was plugged in late, or got another number, stayed silent.
+- Fixed: starting the motors again could fail with a `robot.py` that still held its pins.
+- Fixed: a function in `robot.py` that never ends no longer blocks the buttons of the dashboard.
+- Fixed: a full SD card at the first start could stop every later start.
+- No longer used: `on_demand`, `tts.max_characters`, `state_directory` and `payload_mode`. On the website you can
+  send only one camera instead. A board that received JSON now receives lines such as `speed 75`.
+- The log says why the video connection ended.
+- The name of cameras such as "UVC Camera (046d:081d)" is shown in full.
+
 ## 0.3.0
 
 Everything got simpler. Run the install command from the README; it also replaces version 0.2 and keeps

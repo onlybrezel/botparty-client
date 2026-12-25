@@ -18,7 +18,9 @@ FULL = 4096
 
 class HardwareAdapter(BaseHardware):
     profile_name = "motor_hat"
+    supported_commands = (*BaseHardware.supported_commands, "speed")
     bus: Any = None
+    slider: int | None = None  # percent, from a slider with the command "speed"
 
     def setup(self) -> None:
         try:
@@ -71,7 +73,13 @@ class HardwareAdapter(BaseHardware):
         if name == "stop":
             self.emergency_stop()
             return
-        percent = self.options["turn_speed" if name in {"left", "right"} else "speed"]
+        if name == "speed":
+            self.slider = max(1, min(100, round(float(value))))
+            return
+        percent = self.options["speed"] if self.slider is None else self.slider
+        if name in {"left", "right"}:  # keeps its share of the speed
+            share = self.options["turn_speed"] / self.options["speed"]
+            percent = max(1, min(100, round(percent * share)))
         for side, direction in zip(("left_motors", "right_motors"), DIRECTIONS[name], strict=True):
             for number in self.options[side]:
                 self._motor(number, direction, percent)

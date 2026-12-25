@@ -27,13 +27,13 @@ from .systemd import notify_systemd
 MIN_RETRY_SEC = 5.0
 MAX_RETRY_SEC = 30.0
 TOKEN_REJECTED_RETRY_SEC = 60.0
+LOGIN_RENEWAL_PAUSE_SEC = 60.0
 DEFAULT_LOG_STREAM_SEC = 120.0
 
 
 class BotPartyClient:
     def __init__(self, config: RobotConfig) -> None:
         self.config = config
-        self.control_disconnects = 0
         self.robot_auth_token = ""
         self.log_stream = LogStream(config.server.claim_token)
         self._running = False
@@ -41,9 +41,9 @@ class BotPartyClient:
         self._loops: list[asyncio.Task[None]] = []
         self._gateway_started = False
         self._http_session: aiohttp.ClientSession | None = None
-        self._robot_id: str | None = None
         self._last_claim_problem: str | None = None
         self._claim_retry_sec = 0.0
+        self._next_renewal = 0.0
         self._seen_action_ids: deque[str] = deque(maxlen=256)
         self._action_lock = asyncio.Lock()
 
@@ -99,6 +99,10 @@ class BotPartyClient:
             stable = time.monotonic() - started > MAX_RETRY_SEC
             media_retry = 2.0 if stable else min(media_retry * 2, MAX_RETRY_SEC)
             await self._pause(media_retry)
+
+    @property
+    def stopping(self) -> bool:
+        return self._stopping.is_set()
 
     async def shutdown(self) -> None:
         logger.info("Shutting down")
@@ -168,7 +172,6 @@ class BotPartyClient:
 
         self._last_claim_problem = None
         self._claim_retry_sec = 0.0
-        self._robot_id = result.robot_id
         self.robot_auth_token = result.robot_auth_token
         self._livekit_url = result.livekit_url
         self._livekit_token = result.token
@@ -176,19 +179,28 @@ class BotPartyClient:
             self._apply_stream_policy(result.stream)
         return True
 
+    async def renew_login(self, expired: str) -> bool:
+        """Replace a login that the server no longer takes. At most once a minute."""
+
+        if self.robot_auth_token != expired:
+            return True
+        if self.stopping or time.monotonic() < self._next_renewal:
+            return False
+        self._next_renewal = time.monotonic() + LOGIN_RENEWAL_PAUSE_SEC
+        return await self._claim()
+
     async def _refresh_login(self) -> float | None:
         return None if await self._claim() else self._claim_retry_sec
 
     # --- Control connection ------------------------------------------------------------
 
-    async def _on_control_connected(self, reason: str) -> None:
+    async def _on_control_connected(self) -> None:
         notify_systemd("STATUS=Connected")
         run_in_background(self.api.report(), "Report")
         self._send_telemetry_soon()
 
     async def _on_control_disconnected(self) -> None:
         notify_systemd("STATUS=Connection lost, reconnecting")
-        self.control_disconnects += 1
         await self.control.stop()
 
     def _send_telemetry_soon(self) -> None:
@@ -245,7 +257,11 @@ class BotPartyClient:
 
     def _apply_stream_policy(self, stream: StreamPolicy) -> None:
         self.media.set_policy(
-            stream.target_bitrate_kbps, (stream.active_camera_id or "").strip().lower()
+            stream.target_bitrate_kbps,
+            (stream.active_camera_id or "").strip().lower(),
+            stream.pictures,
+            only_active=stream.send_cameras == "ONE",
+            efficiency_mode=stream.efficiency_mode,
         )
 
     # --- Video -------------------------------------------------------------------------

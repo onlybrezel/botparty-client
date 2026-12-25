@@ -113,7 +113,7 @@ def test_camera_list_uses_the_camera_block_as_default():
         {
             "camera": {"fps": 15},
             "cameras": [
-                {"id": "rear", "device": 2, "publish_mode": "on_demand", "role": "secondary"},
+                {"id": "rear", "device": 2, "role": "secondary"},
                 {"id": "front", "device": 0, "width": 640, "role": "primary"},
                 {"id": "same", "device": "/dev/video0"},
             ],
@@ -122,8 +122,8 @@ def test_camera_list_uses_the_camera_block_as_default():
     assert [camera.id for camera in config.cameras] == ["front", "rear"]
     front, rear = config.cameras
     assert config.camera is front
-    assert (front.width, front.fps, front.on_demand) == (640, 15, False)
-    assert (rear.device, rear.fps, rear.on_demand) == ("/dev/video2", 15, True)
+    assert (front.width, front.fps) == (640, 15)
+    assert (rear.device, rear.fps) == ("/dev/video2", 15)
     assert "Cameras front and same have the same device" in config.problems[0]
 
 
@@ -183,9 +183,36 @@ def test_file_mistakes_name_the_line(tmp_path):
         load_config(file)
 
 
-def test_environment_overrides(monkeypatch, tmp_path):
+def test_settings_that_are_gone_are_named_and_do_no_harm():
+    config = parse_config(
+        {
+            "state_directory": "/tmp/x",
+            "tts": {"max_characters": 5},
+            "camera": {"on_demand": True},
+            "cameras": [{"id": "front", "device": 0, "publish_mode": "on_demand"}],
+            "hardware": {"type": "serial", "payload_mode": "json"},
+        }
+    )
+    text = "\n".join(config.problems)
+    gone = (
+        "state_directory",
+        "tts.max_characters",
+        "camera.on_demand",
+        "cameras.front.publish_mode",
+    )
+    for name in (*gone, "hardware.payload_mode"):
+        assert name in text
+    assert "Unknown" not in text and "instead of JSON" in text
+
+
+def test_a_camera_can_only_be_turned_by_half():
+    assert parse_config({"camera": {"rotate": 180}}).camera.rotate == 180
+    config = parse_config({"camera": {"rotate": 90}})
+    assert config.camera.rotate == 0
+    assert config.problems == ["camera.rotate must be 0 or 180. Using 0 for now."]
+
+
+def test_environment_overrides(monkeypatch):
     monkeypatch.setenv("BOTPARTY_CLAIM_TOKEN", TOKEN)
-    monkeypatch.setenv("BOTPARTY_STATE_DIR", str(tmp_path))
     config = parse_config({})
     assert config.server.claim_token == TOKEN
-    assert config.state_directory == tmp_path

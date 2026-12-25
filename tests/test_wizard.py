@@ -91,7 +91,12 @@ class FakeComputer:
     def sound_devices(self, kind: str) -> list[Device]:
         return self.speakers if kind == "playback" else self.microphones
 
+    def has_sound_device(self, name: str, kind: str) -> bool:
+        return name == "default" or name in [d.value for d in self.sound_devices(kind)]
+
     def speak(self, config: RobotConfig, text: str) -> None:
+        if config.tts.speaker == "Broken" or config.tts.voice == "xx":
+            raise RuntimeError("no sound")
         self.log.append(("speak", config.tts.speaker, text))
 
     def has_service(self) -> bool:
@@ -110,7 +115,7 @@ class FakeComputer:
     def service_state(self) -> ServiceState:
         return self.states[0]
 
-    def wait_until_online(self) -> ServiceState:
+    def wait_until_online(self, _seconds: float = 60) -> ServiceState:
         return self.states.pop(0)
 
 
@@ -144,8 +149,8 @@ def test_a_wrong_token_is_asked_again(path: Path) -> None:
     done, text, saved = run(path, computer, {"Paste it here": ["short", TOKEN, second]})
 
     assert done
-    assert "That is not a claim token" in text
-    assert "BotParty rejected the token" in text
+    assert "That is not a connection code" in text
+    assert "BotParty rejected the connection code" in text
     assert saved == {"server": {"claim_token": second}}
 
 
@@ -233,6 +238,24 @@ def test_another_speaker_can_be_picked_after_silence(path: Path) -> None:
     assert saved["tts"] == {"enabled": True, "speaker": "Device"}
 
 
+def test_a_failed_speaker_test_goes_back_to_the_list(path: Path) -> None:
+    computer = FakeComputer()
+    computer.speakers = [Device("Broken", "vc4-hdmi")]
+    _, text, saved = run(path, computer, {"Paste it here": [TOKEN], "Speaker": ["2"]})
+    assert "The speaker test failed: no sound" in text
+    assert "Did you hear" not in text and "Language" not in text
+    assert "tts" not in saved
+
+
+def test_the_language_is_asked_once_the_speaker_works(path: Path) -> None:
+    computer = FakeComputer()
+    computer.speakers = [Device("Device", "USB Audio Device")]
+    answers = {"Paste it here": [TOKEN], "Speaker": ["2"], "Language": ["1", "xx", "de"]}
+    _, text, saved = run(path, computer, answers)
+    assert "Enter a short language code" in text and "There is no voice called xx." in text
+    assert saved["tts"]["voice"] == "de"
+
+
 def test_running_setup_again_keeps_everything(path: Path) -> None:
     computer = FakeComputer()
     computer.found_cameras = [OTHER_CAMERA, WEBCAM]
@@ -280,12 +303,39 @@ def test_several_cameras_stay_as_they_are(path: Path) -> None:
         "server": {"claim_token": TOKEN},
         "cameras": [
             {"id": "front", "device": "/dev/video0"},
-            {"id": "rear", "device": "/dev/video2", "fps": 10, "on_demand": True},
+            {"id": "rear", "device": "/dev/video2", "fps": 10},
         ],
     }
     path.write_text(yaml.safe_dump(before), encoding="utf-8")
     _, _, saved = run(path, FakeComputer(), {})
     assert saved == before
+
+
+def test_all_cameras_get_a_name_and_only_the_main_one_a_large_picture(path: Path) -> None:
+    computer = FakeComputer()
+    computer.found_cameras = [WEBCAM, OTHER_CAMERA]
+    answers = {
+        "Paste it here": [TOKEN],
+        "Main camera": ["2"],
+        "Camera:": ["4"],
+        "Name for HD Webcam": ["2nd", "front", "Left Arm"],
+    }
+    _, text, _ = run(path, computer, answers)
+    config = load_config(path)
+    assert [(c.id, c.label, c.device, c.width) for c in config.cameras] == [
+        ("front", "Front", OTHER_CAMERA.value, 1280),
+        ("left-arm", "Left Arm", WEBCAM.value, 640),
+    ]
+    assert not config.problems
+    assert "Start with a letter" in text and "Another camera has this name" in text
+    assert [entry for entry in computer.log if entry[0] == "camera"] == [
+        ("camera", OTHER_CAMERA.value),
+        ("camera", WEBCAM.value),
+    ]
+    # Going back to one camera
+    computer = FakeComputer()
+    run(path, computer, {"Keep your cameras (Front, Left Arm)": ["n"]})
+    assert len(load_config(path).cameras) == 1
 
 
 def test_no_camera_means_off_and_a_cancelled_setup_restarts_the_robot(path: Path) -> None:
@@ -329,8 +379,8 @@ def test_the_client_reports_the_status_that_setup_waits_for() -> None:
 
 
 def test_a_stopped_service_shows_its_last_message() -> None:
-    log = "2026-01-01 10:00:00 [ERROR] botparty: No claim token set."
-    assert read_service_state("failed", "", log).detail == "No claim token set."
+    log = "2026-01-01 10:00:00 [ERROR] botparty: No connection code set."
+    assert read_service_state("failed", "", log).detail == "No connection code set."
 
 
 def test_motors_that_did_not_start_are_named_until_they_are_ready() -> None:

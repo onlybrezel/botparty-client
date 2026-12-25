@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import time
 from collections.abc import Callable, Coroutine
 from typing import Any
@@ -22,6 +23,7 @@ MAX_QUEUE_AGE_SEC = 1.0
 STOP_TIMEOUT_SEC = 1.0
 CLOSE_TIMEOUT_SEC = 3.0
 HARDWARE_RETRY_SEC = 5.0
+BUSY_TIMEOUT_SEC = 3.0
 MAX_WAITING_COMMANDS = 64
 MAX_WAITING_MESSAGES = 20
 
@@ -250,7 +252,16 @@ class RobotControl:
             time.monotonic() >= self._next_hardware_try
         ):
             async with self._hardware_lock:
-                self.handler = await asyncio.to_thread(self._start_hardware)
+                if isinstance(self.handler, MissingHardware):  # not found in the meantime
+                    self.handler = await asyncio.to_thread(self._start_hardware)
+
+    @property
+    def problem(self) -> str:
+        """Why the motors do not work, for the owner. Empty if they do."""
+
+        if self.stop_failed:
+            return "The motors did not confirm the stop."
+        return self._hardware_problem
 
     def _start_hardware(self) -> BaseHardware:
         """Start the motor driver. A robot with a broken driver still streams video."""
@@ -280,9 +291,20 @@ class RobotControl:
 
     async def restart_hardware(self) -> None:
         await self.stop()
-        async with self._hardware_lock:
+        try:
+            await asyncio.wait_for(self._hardware_lock.acquire(), BUSY_TIMEOUT_SEC)
+        except TimeoutError:
+            raise RuntimeError(
+                "a command is still running. Restart the robot if it does not end"
+            ) from None
+        try:
             await self._close_handler()
+            # Let go of the old robot.py first: its pins are only free once it is gone.
+            self.handler = MissingHardware(self.config)
+            gc.collect()
             self.handler = await asyncio.to_thread(self._start_hardware)
+        finally:
+            self._hardware_lock.release()
         await self.stop()
 
     async def close(self) -> None:

@@ -21,7 +21,6 @@ from botparty_robot.server_api import ServerApi
 
 @pytest.fixture(autouse=True)
 def fake_parts(monkeypatch) -> None:
-    monkeypatch.setenv("BOTPARTY_HEALTH_PORT", "0")
     monkeypatch.setattr(control_module, "create_hardware", FakeHardware)
     monkeypatch.setattr(control_module, "Speech", FakeSpeech)
     monkeypatch.setattr(client_module, "Media", FakeMedia)
@@ -131,8 +130,8 @@ def test_rejected_token_is_reported_once_and_tried_again(monkeypatch, caplog) ->
         asyncio.run(scenario())
     problems = [record for record in caplog.records if record.levelno >= logging.ERROR]
     assert [record.getMessage() for record in problems] == [
-        "BotParty rejected the token. "
-        "Create a new one in the dashboard and run: sudo botparty-robot setup"
+        "BotParty rejected the connection code. "
+        "Create a new one under Advanced on the robot's page and run: sudo botparty-robot setup"
     ]
     assert not any(record.exc_info for record in caplog.records)
     assert "The robot is online" in caplog.text
@@ -250,6 +249,54 @@ def test_reports_over_http_while_the_control_connection_is_down() -> None:
     asyncio.run(scenario())
 
 
+def test_logs_keep_coming_after_the_login_has_expired() -> None:
+    async def scenario() -> None:
+        async with FakeBackend() as server, running_client(server) as client:
+            await until(lambda: server.connections == 1)
+            server.valid_login = "expired-meanwhile"
+            assert await client.api.post("robots/logs", {"lines": []}) == {"ok": True}
+            assert len(server.claims) == 2
+            server.valid_login = "expired-again"  # too soon for another try
+            assert await client.api.post("robots/logs", {"lines": []}) is None
+            assert len(server.claims) == 2
+
+    asyncio.run(scenario())
+
+
+def test_switching_off_does_not_look_like_an_emergency_stop() -> None:
+    async def scenario() -> None:
+        async with FakeBackend() as server:
+            async with running_client(server) as client:
+                await until(lambda: server.telemetry().get("controlConnected"))
+                close = client.control.close
+
+                async def close_slowly() -> None:
+                    client._send_telemetry_soon()
+                    await asyncio.sleep(0.05)
+                    await close()
+
+                client.control.close = close_slowly  # type: ignore[method-assign]
+            assert client.control.safety.emergency
+            assert server.telemetry()["emergencyStopped"] is False
+            posted = [body for path, body in server.http if path == "telemetry"]
+            assert not any(body["emergencyStopped"] for body in posted)
+
+    asyncio.run(scenario())
+
+
+def test_the_owner_is_told_why_the_motors_do_not_work(monkeypatch) -> None:
+    def broken(_config: Any) -> Any:
+        raise RuntimeError("No Arduino found.")
+
+    monkeypatch.setattr(control_module, "create_hardware", broken)
+
+    async def scenario() -> None:
+        async with FakeBackend() as server, running_client(server):
+            await until(lambda: server.telemetry().get("motorProblem") == "No Arduino found.")
+
+    asyncio.run(scenario())
+
+
 def test_video_follows_the_server_and_ends_with_a_withdrawn_token() -> None:
     async def scenario() -> None:
         async with FakeBackend() as server, running_client(server) as client:
@@ -258,8 +305,12 @@ def test_video_follows_the_server_and_ends_with_a_withdrawn_token() -> None:
             assert events == [(None, ""), "run"]
 
             stream = {"targetBitrateKbps": 500, "activeCameraId": "Rear", "cameras": []}
+            stream |= {"sendCameras": "ONE", "pictures": {"rear": "SMOOTH"}}
+            stream["efficiencyMode"] = False
             await server.send(actions_message(stream=stream))
             await until(lambda: events[-1] == (500, "rear"))
+            assert client.media.choice == ({"rear": "SMOOTH"}, True, False)  # type: ignore[attr-defined]
+            assert server.telemetry()["cameras"][0]["id"] == "front"
 
             server.claim_status = 401
             server.valid_login = "another-login"

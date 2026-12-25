@@ -9,12 +9,12 @@ sudo systemctl restart botparty-robot
 sudo botparty-robot check
 ```
 
-Only the token is required. Leave out everything that should stay as it is. Indent with spaces, not tabs.
+Only the connection code is required. Leave out everything that should stay as it is. Indent with spaces, not tabs.
 A wrong or unknown setting does not stop the robot; `check` tells you about it.
 
 ```yaml
 server:
-  claim_token: "..."
+  claim_token: "..."    # the connection code from the website
 
 camera:
   device: auto          # auto, pi (Pi camera), a path such as /dev/video2, or off
@@ -22,6 +22,7 @@ camera:
   height: 720
   fps: 25
   bitrate: 1200         # kbit/s; lower it if the picture stutters
+  rotate: 0             # 180 if the camera is mounted upside down
 
 microphone: off         # off, default, or the name of the device
 
@@ -53,7 +54,6 @@ hardware:
   type: serial          # Arduino or another USB board
   device: auto          # or a path such as /dev/ttyUSB0
   baud_rate: 115200     # the number from Serial.begin() in the sketch
-  payload_mode: line    # line sends "speed 75", json sends {"command":"speed","value":75}
 ```
 
 ```yaml
@@ -65,6 +65,8 @@ hardware:
   speed: 70             # percent
   turn_speed: 70        # percent, the same as speed if you leave it out
 ```
+
+A slider with the command `speed` and the range 1 to 100 changes the speed of the Motor HAT while driving.
 
 ```yaml
 hardware:
@@ -88,8 +90,11 @@ cameras:
     device: /dev/video2
     width: 640
     height: 480
-    on_demand: true     # only runs while somebody watches it
 ```
+
+On the website, **Advanced** can choose the picture of each camera. Such a choice replaces `width`, `height`,
+`fps` and `bitrate` from this file until you set it back to "As set on the robot". There you can also send
+only one camera.
 
 ## Rarely needed
 
@@ -100,11 +105,21 @@ cameras:
 | `camera.fourcc` | automatic | picture format of the webcam, such as `MJPG` |
 | `camera.encoder` | `auto` | video encoder of FFmpeg, for example `h264_v4l2m2m` to save CPU on a Pi 4 |
 | `safety.max_run_time_ms` | `1000` | stops the motors after this time without a new command |
-| `tts.max_characters` | `300` | longer messages are not read |
-| `state_directory` | `/var/lib/botparty` | where the client keeps the key of this device |
+
+## Buttons for the speaker
+
+Add these on the website like any other button. "Only me" keeps a button for yourself.
+
+| Command | What it does |
+| --- | --- |
+| `tts:mute` | stops reading the chat aloud |
+| `tts:unmute` | reads it aloud again |
+| `tts:volume` | a slider from 0 to 100 sets the volume |
+| `say:Hello` | says "Hello", or whatever follows the colon |
 
 ## What is sent where
 
-The picture, and the sound if a microphone is on, go to the BotParty server and from there to the viewers.
+With the efficiency mode, the camera and the microphone rest while nobody is watching. It is on by default and can
+be turned off on the website under **Advanced**. The picture, and the sound if a microphone is on, go to the BotParty server and from there to the viewers.
 The client also sends its version, the state of the camera and values such as the processor load. Speech is
 made on the robot itself. The log is only sent for a limited time after you ask for it in the dashboard.

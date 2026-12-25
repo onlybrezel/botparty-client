@@ -10,7 +10,6 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -20,11 +19,13 @@ from botparty_robot.camera import (
     CameraError,
     CameraStream,
     PtsSplitter,
+    closest_size,
     explain,
     find_camera,
     inspect_h264,
     split_avi,
 )
+from botparty_robot.config import CameraConfig
 
 SPS, PPS = b"\0\0\0\1\x67sps", b"\0\0\0\1\x68pps"
 KEY, DELTA = b"\0\0\0\1\x65key", b"\0\0\0\1\x41delta"
@@ -39,8 +40,8 @@ C920_FORMATS = """\
 
 def settings(**changes: Any) -> Any:
     values = {"id": "front", "label": "Front", "device": "test", "width": 1280, "height": 720}
-    values |= {"fps": 25, "bitrate": 1200, "on_demand": False, "fourcc": None, "encoder": "auto"}
-    return SimpleNamespace(**(values | changes))
+    values |= {"fps": 25, "bitrate": 1200, "fourcc": None, "encoder": "auto"}
+    return CameraConfig(**(values | changes))
 
 
 def avi(*frames: bytes) -> bytes:
@@ -139,6 +140,56 @@ def test_auto_takes_the_first_free_camera_and_then_the_pi_camera(
         find_camera("auto", ["pi"])
 
 
+def test_equal_cameras_are_told_apart_by_their_socket(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    class Devices(type(Path())):  # type: ignore[misc]
+        def __new__(cls, *parts: Any) -> Any:
+            return Path(str(Path(*parts)).replace("/dev", str(tmp_path), 1))
+
+    monkeypatch.setattr(camera_module, "_camera_name", lambda _device: "HD Webcam")
+    monkeypatch.setattr(camera_module, "Path", Devices)
+    for folder, names in {
+        "by-id": {"usb-Webcam-index0": 0},
+        "by-path": {"usb-0:1.1-index0": 0, "usb-0:1.2-index0": 2},
+    }.items():
+        (tmp_path / "v4l" / folder).mkdir(parents=True)
+        for name, number in names.items():
+            (tmp_path / f"video{number}").touch()
+            (tmp_path / "v4l" / folder / name).symlink_to(tmp_path / f"video{number}")
+    monkeypatch.setattr(camera_module, "NUMBERED", f"{tmp_path}/video")
+    found = [Path(device).name for device, _name in camera_module.list_cameras()]
+    assert found == ["usb-0:1.1-index0", "usb-0:1.2-index0"]
+    (tmp_path / "video2").unlink()
+    (tmp_path / "v4l/by-path/usb-0:1.2-index0").unlink()
+    found = [Path(device).name for device, _name in camera_module.list_cameras()]
+    assert found == ["usb-Webcam-index0"]
+
+
+def test_a_camera_mounted_upside_down_is_turned(
+    fake_ffmpeg: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "formats").write_text(C920_FORMATS, encoding="utf-8")
+    fake_ffmpeg(f"cat {tmp_path}/formats >&2; exit 1")
+    for encoder in ("auto", "copy"):
+        device = str(tmp_path / "formats")
+        stream = CameraStream(settings(device=device, rotate=180, encoder=encoder))
+        input_format, chosen = stream._choose()
+        assert (input_format, chosen) == ("mjpeg", "libx264")
+        [command] = stream._commands(input_format, chosen, 1200)
+        assert ",hflip,vflip," in command[command.index("-vf") + 1]
+    monkeypatch.setattr(camera_module.shutil, "which", lambda name: f"/usr/bin/{name}")
+    [pi, ffmpeg] = _pi_commands(settings(device="pi", rotate=180))
+    assert pi[pi.index("--rotation") + 1] == "180"
+    assert "hflip" not in " ".join(ffmpeg)
+
+
+def _pi_commands(camera: Any) -> list[list[str]]:
+    stream = CameraStream(camera)
+    stream.device = "pi"
+    return stream._commands("", "libx264", 1200)
+
+
 def test_a_wrong_device_lists_the_cameras_that_exist(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(camera_module, "list_cameras", lambda: [("/dev/video2", "C270")])
     with pytest.raises(CameraError) as error:
@@ -165,6 +216,87 @@ def test_encoder_choice(fake_ffmpeg: Any, monkeypatch: pytest.MonkeyPatch, tmp_p
     assert choose(fourcc="MJPG", width=1920, height=1080) == ("mjpeg", "h264_v4l2m2m")
 
 
+def test_the_closest_size_is_wide_and_within_the_limit() -> None:
+    hp = "1920x1080 1280x720 1024x768 640x480 800x600 640x360"
+    logitech = "640x480 800x448 864x480 960x720 1280x720 1600x896 1280x1024 1600x1200"
+    assert closest_size(hp, 864, 480) == (640, 360)
+    assert closest_size(logitech, 864, 480) == (864, 480)
+    assert closest_size(logitech, 1920, 1080) == (1600, 896)
+    assert closest_size("320x240 640x480", 1280, 720) == (640, 480)
+    assert closest_size("1920x1080", 640, 360) is None
+    assert closest_size("1920x1080 640x480 320x180", 864, 480) == (640, 480)
+
+
+def test_a_pi_camera_gets_a_width_that_needs_no_padding(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(camera_module.shutil, "which", lambda name: f"/usr/bin/{name}")
+    stream = CameraStream(settings(device="pi", width=864, height=480), closest=True)
+    stream._choose()
+    assert stream.size == "768x432"
+
+
+def test_only_an_error_of_the_encoder_switches_it_off(
+    fake_ffmpeg: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def attempt(message: str) -> bool:
+        fake_ffmpeg(f"echo '{message}' >&2; exit 1")
+        monkeypatch.setitem(camera_module._working_encoders, "h264_v4l2m2m", True)
+        monkeypatch.setattr(camera_module, "_is_pi_4", lambda: False)
+        collect(CameraStream(settings()))
+        return camera_module._working_encoders["h264_v4l2m2m"]
+
+    assert attempt("[in#0] [error] Device or resource busy")
+    assert not attempt("[h264_v4l2m2m @ 0x1] [error] Could not find a valid device")
+
+
+def test_a_stop_during_the_start_is_not_lost(
+    fake_ffmpeg: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "video.avi").write_bytes(avi(SPS + PPS + KEY, DELTA))
+    fake_ffmpeg(f"cat {tmp_path}/video.avi; exec sleep 20")
+    stream = CameraStream(settings())
+    spawn = camera_module.spawn_pipeline
+
+    async def slow(*arguments: Any) -> Any:
+        process = await spawn(*arguments)
+        stream.stop()
+        return process
+
+    monkeypatch.setattr(camera_module, "spawn_pipeline", slow)
+    assert collect(stream) == ([], "")
+
+
+def test_a_changed_clock_starts_the_camera_again(fake_ffmpeg: Any, tmp_path: Path) -> None:
+    (tmp_path / "video.avi").write_bytes(avi(SPS + PPS + KEY, DELTA))
+    fake_ffmpeg(f"cat {tmp_path}/video.avi; exec sleep 20")
+    stream = CameraStream(settings())
+    stream._clock = time.time() - time.monotonic() - 2
+    assert collect(stream) == ([], "")
+
+
+def test_a_picture_from_the_website_takes_a_size_the_camera_offers(
+    fake_ffmpeg: Any, tmp_path: Path
+) -> None:
+    (tmp_path / "formats").write_text(C920_FORMATS, encoding="utf-8")
+    fake_ffmpeg(f"cat {tmp_path}/formats >&2; exit 1")
+    device = str(tmp_path / "formats")
+
+    def choose(**changes: Any) -> tuple[tuple[str, str], str]:
+        stream = CameraStream(settings(device=device, **changes), closest=True)
+        return stream._choose(), stream.size
+
+    assert choose(width=1920, height=1080) == (("h264", "copy"), "1280x720")
+    assert choose(width=1920, height=1080, fourcc="MJPG") == (("mjpeg", "libx264"), "1920x1080")
+    assert choose(width=320, height=180, fourcc="MJPG") == (("mjpeg", "libx264"), "320x180")
+
+
+def test_damaged_pictures_are_counted_and_do_not_hide_the_error(fake_ffmpeg: Any) -> None:
+    warning = "[video4linux2 @ 0x1] [warning] Dequeued v4l2 buffer contains corrupted data (9 b)."
+    fake_ffmpeg(f"echo '{warning}' >&2; echo '[in#0] [error] It broke' >&2; echo '{warning}' >&2")
+    stream = CameraStream(settings())
+    assert collect(stream) == ([], "Camera test stopped. It broke")
+    assert stream.damaged == 2
+
+
 def test_the_encoder_knows_the_frame_rate() -> None:
     stream = CameraStream(settings())
     stream.device = "/dev/video0"
@@ -183,6 +315,28 @@ def test_camera_h264_without_regular_keyframes_is_encoded_instead(
     assert stream._choose() == ("h264", "copy")
     assert collect(stream) == ([], "")
     assert stream._choose()[1] == "libx264"
+
+
+def test_a_camera_that_was_only_paused_is_not_asked_again(
+    fake_ffmpeg: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "video.avi").write_bytes(avi(SPS + PPS + KEY, DELTA))
+    fake_ffmpeg(f"cat {tmp_path}/video.avi; exec sleep 20")
+    stream = CameraStream(settings())
+    asked: list[int] = []
+    monkeypatch.setattr(stream, "_choose", lambda: asked.append(1) or ("", "libx264"))
+
+    async def watch() -> None:
+        async for _frame in stream.frames(1200):
+            stream.stop()
+
+    asyncio.run(watch())
+    asyncio.run(watch())
+    assert len(asked) == 1
+    fake_ffmpeg("exit 1")  # now it was unplugged
+    assert collect(stream)[1]
+    collect(stream)
+    assert len(asked) == 2
 
 
 def test_a_silent_camera_is_reported_and_its_process_ends(

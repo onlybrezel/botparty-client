@@ -34,11 +34,8 @@ class Speech:
         self._cancelled = 0
         self.espeak = shutil.which("espeak-ng") or shutil.which("espeak")
         self.aplay = shutil.which("aplay")
-        self.speaker = "default"
         if self.enabled and not self.can_handle():
             logger.warning("Speech is missing. Run: sudo apt install espeak-ng alsa-utils")
-        elif self.enabled:
-            self.speaker = resolve_alsa_device(config.tts.speaker, "playback")
 
     def can_handle(self) -> bool:
         return bool(self.enabled and self.espeak and self.aplay)
@@ -53,8 +50,6 @@ class Speech:
             return "tts_disabled"
         if not message.strip():
             return "tts_empty"
-        if len(message) > self.settings.max_characters:
-            return "tts_too_long"
         if sender in self.blocked:
             return "tts_sender_blocked"
         if not self.settings.allow_anonymous and (metadata.get("anonymous") or not sender):
@@ -88,7 +83,9 @@ class Speech:
             started,
         )
         if sound:
-            self._run([str(self.aplay), "-q", "-D", self.speaker, "-"], sound, started)
+            # A USB speaker can appear later or get another number.
+            speaker = resolve_alsa_device(self.settings.speaker, "playback")
+            self._run([str(self.aplay), "-q", "-D", speaker, "-"], sound, started)
 
     def _run(self, command: list[str], data: bytes, started: int) -> bytes:
         with self._lock:

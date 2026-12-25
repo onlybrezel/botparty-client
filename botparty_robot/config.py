@@ -2,7 +2,7 @@
 
 Wrong or unknown settings never stop the robot: each one adds a plain sentence to
 ``config.problems`` and the default is used. Only a file that cannot be read, or a
-bad server address, raises ``ConfigError``. A missing claim token is an empty string.
+bad server address, raises ``ConfigError``. A missing connection code is an empty string.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ DEFAULT_PATH = Path("/etc/botparty/config.yaml")
 DEFAULT_URL = "https://botparty.live"
 EXAMPLES_URL = "https://github.com/onlybrezel/botparty-client/tree/main/examples/hardware"
 NO_TOKEN = (
-    "No claim token set. Copy it from Dashboard > your robot, then run: sudo botparty-robot setup"
+    "No connection code set. Get one on your robot's page, then run: sudo botparty-robot setup"
 )
 HARDWARE_TYPES = ("none", "l298n", "serial", "motor_hat", "custom")
 MOVED_TO_EXAMPLES = (
@@ -56,7 +56,7 @@ class CameraConfig:
     height: int = 720
     fps: int = 25
     bitrate: int = 1200  # kbit/s
-    on_demand: bool = False
+    rotate: int = 0  # 0 or 180
     fourcc: str | None = None
     encoder: str = "auto"
 
@@ -75,7 +75,6 @@ class TTSConfig:
     speaker: str = "default"
     allow_anonymous: bool = True
     blocked_senders: list[str] = field(default_factory=list)
-    max_characters: int = 300
 
 
 @dataclass
@@ -99,7 +98,6 @@ class RobotConfig:
     hardware: HardwareConfig = field(default_factory=HardwareConfig)
     tts: TTSConfig = field(default_factory=TTSConfig)
     safety: SafetyConfig = field(default_factory=SafetyConfig)
-    state_directory: Path = field(default_factory=default_state_directory)
     path: Path | None = None
     problems: list[str] = field(default_factory=list)
 
@@ -151,16 +149,6 @@ def _number_list(low: int, high: int, count: int | None = None) -> Callable[[Any
     return convert
 
 
-def _choice(*choices: str) -> Callable[[Any], str]:
-    def convert(value: Any) -> str:
-        text = str(value).strip().lower()
-        if text not in choices:
-            raise ValueError(f"must be one of: {', '.join(choices)}")
-        return text
-
-    return convert
-
-
 def _names(value: Any) -> list[str]:
     values = value if isinstance(value, list) else [value]
     return [_text(item) for item in values]
@@ -200,7 +188,13 @@ def _fourcc(value: Any) -> str:
     return text
 
 
-def _voice(value: Any) -> str:
+def _rotation(value: Any) -> int:
+    if str(value).strip() not in {"0", "180"}:
+        raise ValueError("must be 0 or 180")
+    return int(value)
+
+
+def voice_name(value: Any) -> str:
     text = _text(value)
     if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_+-]*", text):
         raise ValueError("must be a voice such as en, de or en+f3")
@@ -254,7 +248,6 @@ _RENAMED = {
     "video.options.audio_device": "microphone",
     "tts.playback_device": "tts.speaker",
     "tts.options.voice": "tts.voice",
-    "state.directory": "state_directory",
 }
 _RENAMED_CAMERA = {
     "video.options.target_bitrate_kbps": "bitrate",
@@ -263,19 +256,22 @@ _RENAMED_CAMERA = {
 }
 _REMOVED = (
     *("server.livekit_url", "server.device_key", "server.robot_auth_token"),
-    *("server.report_capabilities_in_claim", "audio_source_camera_id", "video", "state"),
-    *("camera.backend", "camera.buffer_size", "camera.warmup_frames"),
+    *("server.report_capabilities_in_claim", "audio_source_camera_id", "video"),
+    *("state", "state_directory"),
+    *("camera.backend", "camera.buffer_size", "camera.warmup_frames", "camera.on_demand"),
     *("tts.type", "tts.chat_to_tts", "tts.filter_urls", "tts.delay_ms", "tts.rate_limit_count"),
     *("tts.rate_limit_window_sec", "tts.daily_character_budget", "tts.operation_timeout_sec"),
-    *("tts.options", "safety.command_ttl_ms", "safety.stop_timeout_ms"),
+    *("tts.options", "tts.max_characters", "safety.command_ttl_ms", "safety.stop_timeout_ms"),
     *("safety.command_queue_size", "safety.require_media_for_motion"),
     *("diagnostics", "telemetry", "ota"),
 )
-_REMOVED_CAMERA = ("video", "backend", "buffer_size", "warmup_frames")
+_REMOVED_CAMERA = (
+    *("video", "backend", "buffer_size", "warmup_frames", "on_demand", "publish_mode"),
+)
 _REMOVED_HARDWARE = {
     "l298n": ("drive_seconds", "turn_seconds"),
     "serial": (
-        *("device_name", "line_ending", "stop_command", "protocol"),
+        *("device_name", "line_ending", "stop_command", "protocol", "payload_mode"),
         *("write_timeout_sec", "ack_timeout_sec"),
     ),
     "motor_hat": ("drive_time", "turn_time", "i2c_bus", "up_motor", "open_motor"),
@@ -338,8 +334,6 @@ def _old_camera_entry(entry: Raw, name: str, problems: list[str]) -> bool:
     """Translate one old entry of the camera list. False means it was switched off."""
     _rename(entry, _RENAMED_CAMERA, name, problems)
     entry.pop("microphone", None)
-    if (mode := entry.pop("publish_mode", None)) is not None:
-        entry.setdefault("on_demand", mode == "on_demand")
     entry.pop("role", None)  # the first camera is the main one
     _remove(entry, _REMOVED_CAMERA, name, problems)
     return entry.pop("enabled", True) is not False
@@ -357,7 +351,7 @@ def _camera(section: _Section, base: CameraConfig) -> CameraConfig:
         height=get("height", base.height, _number(120, 4320)),
         fps=get("fps", base.fps, _number(1, 120)),
         bitrate=get("bitrate", base.bitrate, _number(100, 50_000)),
-        on_demand=get("on_demand", base.on_demand, _boolean),
+        rotate=get("rotate", base.rotate, _rotation),
         fourcc=get("fourcc", base.fourcc, _fourcc),
         encoder=get("encoder", base.encoder, _text),
     )
@@ -419,6 +413,8 @@ def _hardware(raw: Raw, problems: list[str]) -> HardwareConfig:
 
     if kind == "serial" and raw.get("stop_command") not in (None, "stop"):
         problems.append('Your board now always receives "stop" as the stop command.')
+    if kind == "serial" and raw.get("payload_mode") == "json":
+        problems.append('Your board now receives lines such as "speed 75" instead of JSON.')
     _remove(raw, _REMOVED_HARDWARE.get(kind, ()), "hardware.", problems)
     section = _Section(raw, "hardware", problems)
     get = section.get
@@ -440,12 +436,9 @@ def _hardware(raw: Raw, problems: list[str]) -> HardwareConfig:
             problems.append(f"The L298N needs four different pins in left and right. {off}")
             return HardwareConfig()
     elif kind == "serial":
-        if raw.get("payload_mode") == "plain":
-            raw["payload_mode"] = "line"
         options = {
             "device": get("device", "auto", _text),
             "baud_rate": get("baud_rate", 115200, _number(300, 4_000_000)),
-            "payload_mode": get("payload_mode", "line", _choice("line", "json")),
         }
         section.finish()
     elif kind == "motor_hat":
@@ -529,12 +522,11 @@ def parse_config(raw: Raw, path: Path | None = None) -> RobotConfig:
     tts = _Section(raw.pop("tts"), "tts", problems)
     tts_config = TTSConfig(
         enabled=tts.get("enabled", False, _boolean),
-        voice=tts.get("voice", "en", _voice),
+        voice=tts.get("voice", "en", voice_name),
         volume=tts.get("volume", 80, _number(0, 100)),
         speaker=tts.get("speaker", "default", _text),
         allow_anonymous=tts.get("allow_anonymous", True, _boolean),
         blocked_senders=tts.get("blocked_senders", [], _names),
-        max_characters=tts.get("max_characters", 300, _number(1, 2000)),
     )
     tts.finish()
 
@@ -543,7 +535,6 @@ def parse_config(raw: Raw, path: Path | None = None) -> RobotConfig:
     safety.finish()
 
     microphone = top.get("microphone", "off", _microphone)
-    state = top.get("state_directory", "", _text)
     top.finish()
     return RobotConfig(
         server=server_config,
@@ -553,7 +544,6 @@ def parse_config(raw: Raw, path: Path | None = None) -> RobotConfig:
         hardware=hardware,
         tts=tts_config,
         safety=safety_config,
-        state_directory=Path(state).expanduser() if state else default_state_directory(),
         path=path,
         problems=problems,
     )

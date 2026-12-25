@@ -1,6 +1,6 @@
 """Arduino or another board on USB. Every command is sent as one line of text.
 
-line: "forward", "speed 75", "arm 10 -20" (x and y), json: {"command": "speed", "value": 75}
+For example "forward", "speed 75" or "arm 10 -20" (x and y).
 A matching sketch is in examples/arduino/botparty/botparty.ino.
 """
 
@@ -70,10 +70,7 @@ class HardwareAdapter(BaseHardware):
 
     def _send(self, command: str, value: Any = None) -> None:
         name = _text(command)
-        if self.options["payload_mode"] == "json":
-            line = json.dumps({"command": name, "value": value}, separators=(",", ":"))
-        else:
-            line = name if value is None else f"{name} {_text(value)}"
+        line = name if value is None else f"{name} {_text(value)}"
         try:
             if self.port is None:
                 raise OSError

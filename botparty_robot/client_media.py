@@ -4,9 +4,9 @@ This is everything the client needs:
 
     media = Media(config.cameras, config.microphone)
     await media.run(url, token)          # until the connection ends; cancel it to stop
-    media.set_policy(bitrate, camera)    # limit and selected camera from the server
+    media.set_policy(bitrate, camera)    # what the owner chose on the website
     media.restart()                      # "restart video" from the dashboard
-    media.connected, media.frames, media.status()
+    media.connected, media.frames, media.report()
 
 A missing camera never raises. It is logged once and tried again.
 """
@@ -17,14 +17,15 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from livekit import rtc
 from livekit.rtc.participant import PublishTrackError
 
 from .audio import FRAME_SAMPLES, SAMPLE_RATE, MicrophoneError, microphone_frames
-from .camera import CameraError, CameraStream
+from .camera import PICTURES, CameraError, CameraStream
 from .redaction import redact_text
 
 if TYPE_CHECKING:
@@ -38,6 +39,8 @@ MAX_WAIT_SECONDS = 30.0
 PUBLISH_TIMEOUT_SECONDS = 15.0
 DELIVERY_TIMEOUT_SECONDS = 12.0
 STUCK_TIMEOUT_SECONDS = 5.0
+MEASURE_SECONDS = 5.0
+REST_AFTER_SECONDS = 60.0
 OLD_SERVER = "The video server refused the video. It must be LiveKit v1.14 or newer."
 BLOCKED = "The video does not get through to the server. A firewall may be blocking it."
 
@@ -53,31 +56,42 @@ async def _publish(room: rtc.Room, track: Any, options: rtc.TrackPublishOptions)
     return publication.sid
 
 
-class _Camera:
-    def __init__(self, settings: CameraConfig, taken: Sequence[str]) -> None:
-        self.settings = settings
-        self.stream = CameraStream(settings, taken)
-        self.bitrate = settings.bitrate
+def _is_watched(room: rtc.Room) -> bool:
+    """Cameras from OBS are in the room too, but they are named robot-... and watch nothing."""
+    viewers = (name for name in room.remote_participants if not name.startswith("robot-"))
+    return room.is_recording or any(viewers)
+
+
+class _Source:
+    """What a camera and the microphone have in common: both can be wanted or not."""
+
+    def __init__(self) -> None:
         self.wanted = asyncio.Event()
         self.wake = asyncio.Event()
-        self.state = "off"
         self.error: str | None = None
-        self.frames = 0
-        self._source: rtc.EncodedVideoSource | None = None
-        self._track: rtc.LocalVideoTrack | None = None
-        self._sid: str | None = None
-        self._delivered = False
-        self._next_check = 0.0
-        self._last_timestamp = 0
-        self._packets = 0
-        self._progress_at = 0.0
-        self.connection_stuck = asyncio.Event()
+        self.resting = False  # because nobody is watching
+        self._selected = False
 
-    def restart(self) -> None:
-        self.wake.set()
-        self.stream.stop()
+    @property
+    def live(self) -> bool:
+        raise NotImplementedError
 
-    def select(self, wanted: bool) -> None:
+    def stop_stream(self) -> None:
+        raise NotImplementedError
+
+    def select(self, selected: bool) -> None:
+        self._selected = selected
+        self._update()
+
+    def rest(self, resting: bool) -> None:
+        # One that does not work keeps trying, so that the owner sees when it does.
+        if resting and not self.resting and not self.live:
+            return
+        self.resting = resting
+        self._update()
+
+    def _update(self) -> None:
+        wanted = self._selected and not self.resting
         if wanted == self.wanted.is_set():
             return
         if wanted:
@@ -86,6 +100,90 @@ class _Camera:
             self.wanted.clear()
             self.restart()
 
+    def restart(self) -> None:
+        self.wake.set()
+        self.stop_stream()
+
+
+class _Camera(_Source):
+    def __init__(self, settings: CameraConfig, taken: Sequence[str]) -> None:
+        super().__init__()
+        self.settings = settings
+        self._taken = taken
+        self._picture: str | None = None
+        self.stream = CameraStream(settings, taken)
+        self.bitrate = settings.bitrate
+        self.state = "off"
+        self.frames = 0
+        self._source: rtc.EncodedVideoSource | None = None
+        self._track: rtc.LocalVideoTrack | None = None
+        self._sid: str | None = None
+        self._size = ""
+        self._measured_from: tuple[float, int, int] | None = None
+        self._delivered = False
+        self._next_check = 0.0
+        self._last_timestamp = 0
+        self._packets = 0
+        self._progress_at = 0.0
+        self.connection_stuck = asyncio.Event()
+
+    @property
+    def live(self) -> bool:
+        return self.state == "live"
+
+    def stop_stream(self) -> None:
+        self.stream.stop()
+
+    def configure(self, picture: str | None, limit: int | None) -> None:
+        """Use the picture from the website, or the robot's own settings with a limit."""
+        old = self.stream
+        if picture not in PICTURES:
+            picture = None
+        changed = picture != self._picture
+        if picture is None:
+            bitrate = min(limit or self.settings.bitrate, self.settings.bitrate)
+            if changed:
+                self.stream = CameraStream(self.settings, self._taken)
+        else:
+            width, height, fps, bitrate = PICTURES[picture]
+            if changed:
+                settings = replace(self.settings, width=width, height=height, fps=fps)
+                self.stream = CameraStream(settings, self._taken, closest=True)
+        if changed or bitrate != self.bitrate:
+            self._picture, self.bitrate = picture, bitrate
+            self.wake.set()
+            old.stop()
+
+    def report(self) -> dict[str, Any]:
+        """What the website shows about this camera."""
+        settings = self.stream.settings
+        result: dict[str, Any] = {
+            "id": self.settings.id,
+            "label": self.settings.label,
+            "state": self.state,
+            "width": settings.width,
+            "height": settings.height,
+            "targetFps": settings.fps,
+        }
+        if self.resting:
+            result["paused"] = True
+        if self.error:
+            result["error"] = redact_text(self.error)[:200]
+        if self.state == "live" and self._measured_from is not None:
+            since, frames, damaged = self._measured_from
+            seconds = time.monotonic() - since
+            if seconds >= MEASURE_SECONDS:
+                good, bad = self.frames - frames, self.stream.damaged - damaged
+                result["fps"] = round(good / seconds, 1)
+                if self.stream.counts_damage:
+                    result["damagedPercent"] = round(100 * bad / max(1, good + bad))
+                if seconds >= 2 * MEASURE_SECONDS:
+                    self._start_measuring()
+        return result
+
+    def _start_measuring(self) -> None:
+        self._measured_from = time.monotonic(), self.frames, self.stream.damaged
+
     async def run_once(self, room: rtc.Room) -> None:
         """Send pictures until someone calls ``restart()`` or the camera fails."""
         if not self.wanted.is_set():
@@ -93,17 +191,20 @@ class _Camera:
             self.state, self.error = "off", None
             await self.wanted.wait()
         self.state = "starting"
-        async with contextlib.aclosing(self.stream.frames(self.bitrate)) as frames:
+        stream = self.stream  # configure() can replace it at any time
+        async with contextlib.aclosing(stream.frames(self.bitrate)) as frames:
             async for data, keyframe in frames:
+                if self._source is not None and self._size != stream.size:
+                    await self.close(room)  # a track keeps the size it was published with
                 if self._source is None:
-                    await self._open(room)
-                self._send(data, keyframe)
+                    await self._open(room, stream)
+                self._send(data, keyframe, stream)
                 await self._check_delivery()
                 if self._delivered and self.state != "live":
                     self._set_live()
 
-    async def _open(self, room: rtc.Room) -> None:
-        settings = self.settings
+    async def _open(self, room: rtc.Room, stream: CameraStream) -> None:
+        settings = stream.settings
         source = rtc.EncodedVideoSource(settings.width, settings.height)
         name = "camera" if settings.id == "front" else f"camera.{settings.id}"
         track = rtc.LocalVideoTrack.create_video_track(name, source)
@@ -117,8 +218,9 @@ class _Camera:
             self._sid = await _publish(room, track, options)
         except (PublishTrackError, TimeoutError) as exc:
             logger.debug("Publishing failed: %s", redact_text(str(exc)))
-            raise _Refused(OLD_SERVER) from None
-        self._source, self._track = source, track
+            await source.aclose()
+            raise _Refused(BLOCKED if isinstance(exc, TimeoutError) else OLD_SERVER) from None
+        self._source, self._track, self._size = source, track, stream.size
         self._progress_at = self._next_check = time.monotonic()
         self._delivered = False
         self._packets = 0
@@ -142,27 +244,31 @@ class _Camera:
             self._packets, self._progress_at = packets, now
             self._delivered = True
         elif self._delivered and now - self._progress_at > STUCK_TIMEOUT_SECONDS:
+            logger.info(
+                "Camera %s: nothing was sent for %d s", self.settings.id, STUCK_TIMEOUT_SECONDS
+            )
             self.connection_stuck.set()
         elif not self._delivered and now - self._progress_at > DELIVERY_TIMEOUT_SECONDS:
             raise _Refused(BLOCKED if outgoing else OLD_SERVER)
 
     def _set_live(self) -> None:
         self.state, self.error = "live", None
+        self._start_measuring()
         logger.info(
             "Camera %s is live: %s, %s at %d fps, %d kbit/s, %s",
-            *(self.settings.id, self.stream.device, self.stream.size, self.settings.fps),
+            *(self.settings.id, self.stream.device, self.stream.size, self.stream.settings.fps),
             *(self.bitrate, self.stream.encoder),
         )
 
-    def _send(self, data: bytes, keyframe: bool) -> None:
+    def _send(self, data: bytes, keyframe: bool, stream: CameraStream) -> None:
         assert self._source is not None
         self._last_timestamp = max(self._last_timestamp + 1, time.monotonic_ns() // 1000)
         kind = rtc.EncodedFrameType
         self._source.capture_frame(
             rtc.EncodedVideoFrame(
                 data=data,
-                width=self.settings.width,
-                height=self.settings.height,
+                width=stream.settings.width,
+                height=stream.settings.height,
                 codec=rtc.VideoCodec.H264,
                 frame_type=kind.ENCODED_FRAME_KEY if keyframe else kind.ENCODED_FRAME_DELTA,
                 timestamp_us=self._last_timestamp,
@@ -181,17 +287,29 @@ class _Camera:
             await source.aclose()
 
 
-class _Microphone:
+class _Microphone(_Source):
     def __init__(self, device: str) -> None:
+        super().__init__()
         self.device = device
-        self.wake = asyncio.Event()
-        self.error: str | None = None
         self._sid: str | None = None
+        self._stopping = False
+
+    @property
+    def live(self) -> bool:
+        return self._sid is not None
+
+    def stop_stream(self) -> None:
+        self._stopping = True
 
     async def run_once(self, room: rtc.Room) -> None:
+        await self.close(room)
+        await self.wanted.wait()
+        self._stopping = False
         source: rtc.AudioSource | None = None
         async with contextlib.aclosing(microphone_frames(self.device)) as frames:
             async for data in frames:
+                if self._stopping:
+                    return
                 if source is None:
                     source = rtc.AudioSource(SAMPLE_RATE, 1, queue_size_ms=200)
                     track = rtc.LocalAudioTrack.create_audio_track("microphone", source)
@@ -213,6 +331,8 @@ class Media:
         fixed = [camera.device for camera in cameras if camera.device != "auto"]
         self._cameras = [_Camera(camera, fixed) for camera in cameras if camera.device != "off"]
         self._microphone = None if microphone == "off" else _Microphone(microphone)
+        if self._microphone is not None:
+            self._microphone.select(True)
         self._problem: str | None = None
         self.connected = False
         self.set_policy(None, None)
@@ -222,31 +342,29 @@ class Media:
         """Pictures that reached the video server since the start."""
         return sum(camera.frames for camera in self._cameras)
 
-    def status(self) -> list[dict[str, Any]]:
+    def report(self) -> list[dict[str, Any]]:
         """One entry per camera. ``state`` is off, starting, live or error."""
-        return [
-            {
-                "id": camera.settings.id,
-                "label": camera.settings.label,
-                "state": camera.state,
-                "error": camera.error,
-                "frames": camera.frames,
-                "encoder": camera.stream.encoder,
-            }
-            for camera in self._cameras
-        ]
+        return [camera.report() for camera in self._cameras]
 
-    def set_policy(self, bitrate: int | None, active_camera: str | None) -> None:
-        """Apply the server's bitrate limit (kbit/s) and the camera the viewers selected."""
+    def set_policy(
+        self,
+        bitrate: int | None,
+        active_camera: str | None,
+        pictures: Mapping[str, str] | None = None,
+        only_active: bool = False,
+        efficiency_mode: bool = True,
+    ) -> None:
+        """Apply what the owner chose on the website.
+
+        The bitrate (kbit/s) is a limit for cameras without a picture of their own.
+        """
+        self._efficiency_mode = efficiency_mode
         ids = [camera.settings.id for camera in self._cameras]
         active = active_camera if active_camera in ids else next(iter(ids), None)
         for camera in self._cameras:
-            settings = camera.settings
-            camera.select(not settings.on_demand or settings.id == active)
-            wanted = min(bitrate or settings.bitrate, settings.bitrate)
-            if wanted != camera.bitrate:
-                camera.bitrate = wanted
-                camera.restart()
+            name = camera.settings.id
+            camera.select(name == active or not only_active)
+            camera.configure((pictures or {}).get(name), bitrate)
 
     def restart(self) -> None:
         for camera in self._cameras:
@@ -267,6 +385,10 @@ class Media:
             reasons.append(reason)
             ended.set()
 
+        people_changed = asyncio.Event()
+        for event in ("participant_connected", "participant_disconnected"):
+            room.on(event, lambda _participant: people_changed.set())
+
         workers: list[asyncio.Task[None]] = []
         try:
             try:
@@ -279,14 +401,15 @@ class Media:
             if self._problem is not None:
                 logger.info("The video server is reachable again")
                 self._problem = None
-            sources: list[_Camera | _Microphone] = [*self._cameras]
-            if self._microphone is not None:
-                sources.append(self._microphone)
-            workers = [asyncio.create_task(_keep_running(source, room)) for source in sources]
+            workers = [asyncio.create_task(_keep_running(source, room)) for source in self._sources]
+            workers.append(asyncio.create_task(self._rest_while_alone(room, people_changed)))
             await ended.wait()
             if reasons[:1] == [rtc.DisconnectReason.DUPLICATE_IDENTITY]:
                 self._report("This robot is running twice. The other one took over the video.")
             else:
+                if reasons and reasons[0] is not None:
+                    reason = rtc.DisconnectReason.Name(reasons[0])
+                    logger.info("The video server ended the connection: %s", reason)
                 self._report("The video connection was lost. Connecting again.")
         finally:
             self.connected = False
@@ -295,6 +418,31 @@ class Media:
             await asyncio.gather(*workers, return_exceptions=True)
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(room.disconnect(), 5)
+
+    @property
+    def _sources(self) -> list[_Camera | _Microphone]:
+        return [*self._cameras, *([self._microphone] if self._microphone else [])]
+
+    async def _rest_while_alone(self, room: rtc.Room, people_changed: asyncio.Event) -> None:
+        """Efficiency mode: pause everything a minute after the last viewer has left."""
+        watched_at = time.monotonic()
+        resting = False
+        for source in self._sources:
+            source.rest(False)
+        while True:
+            people_changed.clear()
+            if _is_watched(room) or not self._efficiency_mode:
+                watched_at = time.monotonic()
+            alone = time.monotonic() - watched_at >= REST_AFTER_SECONDS
+            if alone != resting:
+                resting = alone
+                logger.info(
+                    "Nobody is watching, the video rests" if alone else "The video starts again"
+                )
+            for source in self._sources:
+                source.rest(resting)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(people_changed.wait(), 1)
 
     def _report(self, problem: str) -> None:
         if problem != self._problem:
