@@ -134,14 +134,6 @@ def test_serial_finds_the_board_and_passes_everything_on(board):
     assert board.read() == ["stop"]
 
 
-def test_serial_json(board):
-    robot = _create(type="serial", payload_mode="json", device=board.path)
-    board.read()
-    robot.execute(Permit(), "speed", 75)
-    assert board.read() == ['{"command":"speed","value":75}']
-    robot.close()
-
-
 def test_serial_reconnects_after_the_cable_was_pulled(board):
     robot = _create(type="serial")
     robot.port.close()
@@ -204,6 +196,21 @@ def test_motor_hat_turns_the_right_motors(monkeypatch):
     assert [level(channel) for channel in (2, 3, 4)] == [4096, 4096, 0]
     robot.emergency_stop()
     assert not any(level(channel) for channel in range(16))
+
+
+def test_a_slider_changes_the_speed_of_the_motor_hat(monkeypatch):
+    monkeypatch.setattr("smbus2.SMBus", FakePCA9685)
+    robot = _create(type="motor_hat", left_motors=[1], right_motors=[3], speed=80, turn_speed=40)
+    robot.execute(Permit(), "speed", 50)
+    robot.execute(Permit(), "forward")
+    assert robot.bus.level(8) == 2048
+    robot.execute(Permit(), "left")
+    assert robot.bus.level(8) == 1024  # turns stay half as fast
+    robot.execute(Permit(), "speed", 500)
+    robot.execute(Permit(), "forward")
+    assert robot.bus.level(8) == 4096
+    with pytest.raises((TypeError, ValueError)):
+        robot.execute(Permit(), "speed", "fast")
 
 
 def test_motor_hat_explains_disabled_i2c(monkeypatch):

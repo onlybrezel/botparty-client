@@ -10,7 +10,7 @@ hardware:
   username: robot
   password: secret
 
-Needs: sudo /opt/botparty/current/bin/pip install paho-mqtt (again after each update)
+Needs: sudo /opt/botparty/current/bin/pip install --target /etc/botparty paho-mqtt
 """
 
 import paho.mqtt.client as mqtt

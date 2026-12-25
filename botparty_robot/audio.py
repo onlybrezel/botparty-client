@@ -87,6 +87,13 @@ def list_alsa_devices(kind: DeviceKind = "playback") -> list[AlsaDevice]:
     ]
 
 
+def sound_device_exists(spec: str, kind: DeviceKind) -> bool:
+    if spec.lower() == "default" or ":" in spec or resolve_alsa_device(spec, kind) != spec:
+        return True
+    program = "aplay" if kind == "playback" else "arecord"
+    return spec in run_program(program, "-L", timeout=3).stdout.splitlines()  # such as pulse
+
+
 def resolve_alsa_device(spec: str, kind: DeviceKind = "playback") -> str:
     """Turn a name from the list, or a part of it, into an address for aplay and arecord."""
     wanted = spec.strip().lower()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import getpass
+import os
 import re
 import shutil
 import sys
@@ -17,6 +18,7 @@ from .config import (
     RobotConfig,
     load_config,
     parse_config,
+    voice_name,
 )
 from .config_file import has_camera_list, share_with_service, write_config
 from .devices import Computer, Device
@@ -174,7 +176,8 @@ class Wizard:
                 self.terminal.say("Going on without video. Run setup again once you have a camera.")
                 return
         values = [device.value for device in found]
-        default = values.index(current) if current in values else 0
+        same = [os.path.realpath(value) == os.path.realpath(current) for value in values]
+        default = same.index(True) if True in same else 0
         if current == "off":
             default = len(found)
         options = [*(device.label for device in found), "No camera"]
@@ -388,16 +391,40 @@ class Wizard:
             )
             tts.enabled = choice > 0
             if choice == 0:
+                tts.speaker = "default"
                 return
             tts.speaker = found[choice - 1].value
             try:
                 self.computer.speak(self.config, TEST_SENTENCE)
             except Exception as exc:
                 self.terminal.say(f"The speaker test failed: {exc}")
+                default = 0
+                continue
             if self.yes("Did you hear the robot speak?"):
+                self.language()
                 return
             self.terminal.say("Check the cable and the volume, or pick another one.")
             default = choice
+
+    def language(self) -> None:
+        def parse(answer: str) -> str:
+            try:
+                return voice_name(answer)
+            except ValueError:
+                raise ValueError("Enter a short language code, for example de.") from None
+
+        tts = self.config.tts
+        while True:
+            heard = tts.voice
+            tts.voice = self.value("Language of the chat, such as en, de or fr", heard, parse)
+            if tts.voice == heard:
+                return
+            try:
+                self.computer.speak(self.config, TEST_SENTENCE)
+                return
+            except Exception:
+                self.terminal.say(f"There is no voice called {tts.voice}.")
+                tts.voice = heard
 
     def microphone(self) -> None:
         found = self.computer.sound_devices("capture")
@@ -426,7 +453,10 @@ class Wizard:
                 return True
             if state.state != "rejected":
                 break
-            self.terminal.say("BotParty rejected the token. Create a new one in the dashboard.")
+            self.terminal.say(
+                "BotParty rejected the connection code.\n"
+                "Create a new one under Advanced on the robot's page."
+            )
             self.config.server.claim_token = ""
             self.token()
             write_config(self.config, self.path)

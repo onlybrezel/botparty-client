@@ -15,9 +15,11 @@ from functools import partial
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .audio import DeviceKind
 from .config import DEFAULT_URL, NO_TOKEN, CameraConfig, ConfigError, RobotConfig, load_config
 from .devices import Computer, ServiceState
 
+START_SECONDS = 15  # for a robot that was started a moment ago
 SETUP = "sudo botparty-robot setup"
 LIBRARIES = {"l298n": "RPi", "serial": "serial", "motor_hat": "smbus2"}
 
@@ -88,7 +90,9 @@ def _check_permissions(path: Path) -> Iterator[Result]:
     if not readable and path.owner() != "botparty":
         yield problem(f"The robot cannot read {path.name}.", fix)
     elif mode & 0o007:
-        yield problem(f"Everyone on this computer can read the token in {path.name}.", fix)
+        yield problem(
+            f"Everyone on this computer can read the connection code in {path.name}.", fix
+        )
 
 
 def _check_camera(camera: CameraConfig, computer: Computer) -> Result:
@@ -175,21 +179,31 @@ def _check_robot_file(path: Path) -> Result:
 
 
 def _check_sound(config: RobotConfig, computer: Computer) -> Iterator[Result]:
-    if config.tts.enabled:
-        found = [device.value for device in computer.sound_devices("playback")]
-        if not (shutil.which("espeak-ng") or shutil.which("espeak")):
-            yield problem(
-                "Speaker: the speech program is missing.", "Fix: sudo apt install espeak-ng"
-            )
-        elif not found:
-            yield problem("Speaker: none found.", f"Plug it in, or turn it off with {SETUP}.")
-        else:
-            yield ok("Speaker: found")
-    if config.microphone != "off":
-        if computer.sound_devices("capture"):
-            yield ok("Microphone: found")
-        else:
-            yield problem("Microphone: none found.", f"Plug it in, or turn it off with {SETUP}.")
+    if not config.tts.enabled:
+        yield ok("Speaker: off")
+    elif not (shutil.which("espeak-ng") or shutil.which("espeak")):
+        yield problem("Speaker: the speech program is missing.", "Fix: sudo apt install espeak-ng")
+    else:
+        yield _check_sound_device("Speaker", config.tts.speaker, "playback", computer)
+    if config.microphone == "off":
+        yield ok("Microphone: off")
+    else:
+        yield _check_sound_device("Microphone", config.microphone, "capture", computer)
+
+
+def _check_sound_device(what: str, name: str, kind: DeviceKind, computer: Computer) -> Result:
+    if name == "test":
+        return ok(f"{what}: test sound")
+    found = computer.sound_devices(kind)
+    if not found:
+        return problem(f"{what}: none found.", f"Plug it in, or turn it off with {SETUP}.")
+    if not computer.has_sound_device(name, kind):
+        names = ", ".join(device.label for device in found)
+        return problem(
+            f'{what}: "{name}" was not found.',
+            f"Plug it in, or run {SETUP} to choose another one. Found: {names}.",
+        )
+    return ok(f"{what}: {next((d.label for d in found if d.value == name), name)}")
 
 
 def _check_service(service: ServiceState) -> Result:
@@ -197,8 +211,8 @@ def _check_service(service: ServiceState) -> Result:
         return ok("Robot: online")
     if service.state == "rejected":
         return problem(
-            "BotParty rejected the token.",
-            "Create a new one in the dashboard and run setup again.",
+            "BotParty rejected the connection code.",
+            f"Create a new one under Advanced on the robot's page and run {SETUP}.",
         )
     if service.state == "stopped":
         why = f" The last message was: {service.detail}" if service.detail else ""
@@ -243,6 +257,8 @@ def run_check(path: Path, computer: Computer) -> list[Result]:
     if not config.cameras:
         results.append(ok("Camera: off"))
     service = computer.service_state() if computer.has_service() else None
+    if service and service.state == "starting":
+        service = computer.wait_until_online(START_SECONDS)
     motors = _guarded("Motors", partial(_check_motors, config, computer))
     if motors.ok and service and service.motors:
         motors = problem(f"Motors: {service.motors}")

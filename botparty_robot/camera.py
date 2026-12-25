@@ -50,9 +50,23 @@ class CameraError(Exception):
     """The camera gives no picture. The text is meant for the user."""
 
 
+NUMBERED = "/dev/video"  # these numbers can change with every start
+
+
 def list_cameras() -> list[tuple[str, str]]:
-    """Every USB or V4L2 camera as (stable device path, name)."""
-    names = [str(path) for path in sorted(Path("/dev/v4l/by-id").glob("*"))]
+    """Every USB or V4L2 camera as (stable device path, name).
+
+    The name by ID follows a camera to another socket. Two equal cameras without a serial number
+    share one ID, so then the name of the socket is used.
+    """
+    cameras = _cameras_from("by-id")
+    if any(device.startswith(NUMBERED) for device, _name in cameras):
+        return _cameras_from("by-path")
+    return cameras
+
+
+def _cameras_from(folder: str) -> list[tuple[str, str]]:
+    names = [str(path) for path in sorted(Path("/dev/v4l", folder).glob("*"))]
     numbered = [path for path in Path("/dev").glob("video*") if path.name[5:].isdigit()]
     names += [str(path) for path in sorted(numbered, key=lambda path: int(path.name[5:]))]
     cameras: dict[str, tuple[str, str]] = {}
@@ -190,7 +204,8 @@ class CameraStream:
         self.device = settings.device
         self.encoder = ""
         self._taken = taken
-        self._encode_always = False  # the camera's own H.264 turned out to be unusable
+        # The camera's own H.264 cannot be turned, or it turned out to be unusable.
+        self._encode_always = settings.rotate != 0
         self._process: asyncio.subprocess.Process | None = None
         self._stopping = False
 
@@ -205,6 +220,8 @@ class CameraStream:
         self.device = find_camera(self.settings.device, self._taken)
         self.counts_damage = self.device not in {"pi", "test"} and _damage_is_visible()
         wanted = self.settings.encoder
+        if wanted == "copy" and self.settings.rotate:
+            wanted = "auto"
         if self.device == "pi" and self._closest and self.settings.width % 128:
             # A Pi 5 fills up the rows of other widths, and ffmpeg would show stripes.
             width = self.settings.width // 128 * 128
@@ -255,6 +272,8 @@ class CameraStream:
                 raise CameraError("rpicam-vid is not installed. Run: sudo apt install rpicam-apps")
             pi = [tool, "--verbose=0", "-t", "0", "--nopreview", "--flush", "-o", "-"]
             pi += ["--width", width, "--height", height, "--framerate", fps]
+            if self.settings.rotate:
+                pi += ["--rotation", str(self.settings.rotate)]
             if encoder == "rpicam":
                 pi += ["--codec", "h264", "--profile", "baseline", "--level", "4", "--inline"]
                 pi += ["--intra", fps, "--bitrate", f"{bitrate}kbps", "--save-pts", "/dev/stdout"]
@@ -285,6 +304,8 @@ class CameraStream:
             fit = f"scale={width}:{height}:force_original_aspect_ratio=decrease:flags=fast_bilinear"
             if self.device != "pi":
                 filters += [fit, f"pad={width}:{height}:-1:-1"]
+                if self.settings.rotate:
+                    filters += ["hflip", "vflip"]
             # One tick per picture. The encoder takes the frame rate from it to spend the bitrate.
             filters += [f"settb=1/{fps}", "setpts=N", "format=yuv420p"]
             ffmpeg += ["-vf", ",".join(filters), "-c:v", encoder]

@@ -23,3 +23,14 @@ def test_device_key_is_stable_private_and_rejects_symlinks(tmp_path) -> None:
     path.symlink_to(target)
     with pytest.raises(DeviceStateError, match="only the robot can read"):
         load_or_create_device_key(state)
+
+
+def test_a_full_card_leaves_no_half_key_behind(tmp_path, monkeypatch) -> None:
+    def full(_descriptor: int) -> None:
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("botparty_robot.device_state.os.fsync", full)
+        with pytest.raises(DeviceStateError, match="No space left"):
+            load_or_create_device_key(tmp_path)
+    assert load_or_create_device_key(tmp_path)[0]

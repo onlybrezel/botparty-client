@@ -10,21 +10,13 @@ from urllib.parse import urlsplit
 import aiohttp
 
 from .config import RobotConfig
-from .protocol import MAX_CLAIM_RESPONSE_BYTES, ClaimResponse, StreamPolicy, parse_json
+from .protocol import ClaimResponse, parse_json
+from .redaction import redact_text
 
 TOKEN_REJECTED_MESSAGE = (
-    "BotParty rejected the token. "
-    "Create a new one in the dashboard and run: sudo botparty-robot setup"
+    "BotParty rejected the connection code. "
+    "Create a new one under Advanced on the robot's page and run: sudo botparty-robot setup"
 )
-
-
-@dataclass(frozen=True, slots=True)
-class AuthResult:
-    token: str
-    robot_id: str
-    livekit_url: str
-    robot_auth_token: str
-    stream: StreamPolicy | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,12 +35,23 @@ def clean_livekit_url(url: str, *, allow_insecure: bool) -> str:
     raise ValueError("The server sent a LiveKit address that is not encrypted (wss://).")
 
 
+def _why_rejected(raw: bytes) -> str:
+    """A moderator can take a robot offline. A new connection code would not help then."""
+
+    try:
+        answer = parse_json(raw)
+    except ValueError:
+        answer = None
+    message = str(answer.get("message") or "") if isinstance(answer, dict) else ""
+    return redact_text(message)[:200] if "moderator" in message else TOKEN_REJECTED_MESSAGE
+
+
 class ClientAuthenticator:
     def __init__(self, config: RobotConfig, session: Callable[[], aiohttp.ClientSession]) -> None:
         self._config = config
         self._session = session
 
-    async def claim(self) -> AuthResult | AuthFailure:
+    async def claim(self) -> ClaimResponse | AuthFailure:
         body: dict[str, object] = {
             "claimToken": self._config.server.claim_token,
             "deviceKey": self._config.server.device_key,
@@ -60,13 +63,13 @@ class ClientAuthenticator:
                 timeout=aiohttp.ClientTimeout(total=10),
                 allow_redirects=False,
             ) as response:
+                raw = await response.read()
                 if response.status in (401, 403):
-                    return AuthFailure("token_rejected", TOKEN_REJECTED_MESSAGE)
+                    return AuthFailure("token_rejected", _why_rejected(raw))
                 if response.status not in (200, 201):
                     return AuthFailure(
                         "unreachable", f"The BotParty server answered with HTTP {response.status}."
                     )
-                raw = await response.content.read(MAX_CLAIM_RESPONSE_BYTES + 1)
         except (aiohttp.ClientError, OSError, TimeoutError) as exc:
             return AuthFailure(
                 "unreachable", f"The BotParty server cannot be reached ({type(exc).__name__})."
@@ -76,15 +79,9 @@ class ClientAuthenticator:
         except ValueError:
             return AuthFailure("bad_response", "The BotParty server sent an unreadable answer.")
         try:
-            livekit_url = clean_livekit_url(
+            claim.livekit_url = clean_livekit_url(
                 claim.livekit_url, allow_insecure=self._config.server.allow_insecure
             )
         except ValueError as exc:
             return AuthFailure("bad_response", str(exc))
-        return AuthResult(
-            token=claim.token,
-            robot_id=claim.robot_id,
-            livekit_url=livekit_url,
-            robot_auth_token=claim.robot_auth_token,
-            stream=claim.stream,
-        )
+        return claim

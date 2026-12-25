@@ -10,9 +10,9 @@ from fakes import make_config
 from botparty_robot.auth import (
     TOKEN_REJECTED_MESSAGE,
     AuthFailure,
-    AuthResult,
     ClientAuthenticator,
 )
+from botparty_robot.protocol import ClaimResponse
 
 # What RobotRuntimeService.claim() returns.
 CLAIM = {
@@ -48,15 +48,11 @@ class Session:
     async def __aexit__(self, *_exc: object) -> None:
         return None
 
-    @property
-    def content(self) -> Session:
-        return self
-
-    async def read(self, limit: int) -> bytes:
-        return self.body[:limit]
+    async def read(self) -> bytes:
+        return self.body
 
 
-def claim(session: Session, **server: Any) -> AuthResult | AuthFailure:
+def claim(session: Session, **server: Any) -> ClaimResponse | AuthFailure:
     authenticator = ClientAuthenticator(make_config(**server), lambda: session)  # type: ignore
     return asyncio.run(authenticator.claim())
 
@@ -64,7 +60,7 @@ def claim(session: Session, **server: Any) -> AuthResult | AuthFailure:
 def test_reads_the_real_claim_answer() -> None:
     session = Session(body=json.dumps(CLAIM).encode())
     result = claim(session)
-    assert isinstance(result, AuthResult)
+    assert isinstance(result, ClaimResponse)
     assert result.robot_id == CLAIM["robotId"]
     assert result.livekit_url == "wss://botparty.live"
     assert result.stream is not None
@@ -82,8 +78,19 @@ def test_reads_the_real_claim_answer() -> None:
 def test_wrong_token_says_what_to_do(status: int) -> None:
     assert claim(Session(status)) == AuthFailure("token_rejected", TOKEN_REJECTED_MESSAGE)
     assert TOKEN_REJECTED_MESSAGE == (
-        "BotParty rejected the token. "
-        "Create a new one in the dashboard and run: sudo botparty-robot setup"
+        "BotParty rejected the connection code. "
+        "Create a new one under Advanced on the robot's page and run: sudo botparty-robot setup"
+    )
+
+
+def test_a_blocked_robot_is_told_why() -> None:
+    offline = b'{"message": "A moderator took this robot offline.", "statusCode": 403}'
+    assert claim(Session(403, offline)) == AuthFailure(
+        "token_rejected", "A moderator took this robot offline."
+    )
+    other_device = b'{"message": "Claim token is bound to a different robot device"}'
+    assert claim(Session(403, other_device)) == AuthFailure(
+        "token_rejected", TOKEN_REJECTED_MESSAGE
     )
 
 

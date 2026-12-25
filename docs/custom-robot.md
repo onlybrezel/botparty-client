@@ -6,7 +6,9 @@ the website.
 1. Run `sudo botparty-robot setup` and choose "Something else, with my own robot.py". This creates
    `/etc/botparty/robot.py`.
 2. Edit it: `sudo nano /etc/botparty/robot.py`
-3. Run setup again to test it.
+3. Run setup again to test it. After later changes, `sudo systemctl restart botparty-robot` is enough.
+4. Create the buttons: open the robot on the website, then **Controls** and **Add button**. The command is the
+   name of the function.
 
 Every function is a command. A button with the command `horn` calls `horn(robot)`:
 
@@ -36,6 +38,11 @@ def horn(robot):
     robot.log.info("honk")
 
 
+def close(robot):  # frees the pins when the motors are started again
+    left_motor.close()
+    right_motor.close()
+
+
 def speed(robot, value):  # a slider or an XY pad sends a value
     robot.speed = value
 ```
@@ -45,9 +52,10 @@ def speed(robot, value):  # a slider or an XY pad sends a value
 - Movement commands switch the motors on and return. The client calls `stop` one second after the last
   command arrived.
 - Names such as `forward`, `left`, `turn_left` or `arm_up` count as movement. Give everything that moves a
-  name like that, so that it also stops by itself.
+  name like that, so that it also stops by itself. On the website the driver can hold such a button.
 - An XY pad sends `{"x": 10, "y": -20}`.
 - `setup(robot)` runs once at the start and `close(robot)` once at the end. Both are optional.
+- A function that is not a command, only a helper for the others, needs a name that starts with `_`.
 - Wait with `robot.sleep(0.5)` instead of `time.sleep`. It ends at once when the robot is stopped.
 - `robot.py` can import other files that are next to it.
 - Your own settings under `hardware:` in `config.yaml` are in `robot.options`.
@@ -60,7 +68,7 @@ OWI robot arm. Save one as `/etc/botparty/robot.py`. The first lines of each fil
 If a file needs another Python library, install it for the client:
 
 ```bash
-sudo /opt/botparty/current/bin/pip install NAME
+sudo /opt/botparty/current/bin/pip install --target /etc/botparty NAME
 ```
 
-Do this again after an update, because every version has its own folder.
+It then lies next to your `robot.py` and stays there after an update.

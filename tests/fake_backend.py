@@ -106,8 +106,9 @@ class FakeBackend:
         )
 
     async def _http(self, request: web.Request) -> web.Response:
-        assert request.headers["Authorization"].startswith("Bearer ")
         path = request.match_info["path"]
+        if request.headers["Authorization"] != f"Bearer {self.valid_login}":
+            return web.json_response({"message": "Invalid robot authorization"}, status=401)
         self.http.append((path, await request.json()))
         return web.json_response(
             self.queued_actions if path == "actions/poll" else {"ok": True}, status=201
@@ -196,9 +197,6 @@ class FakeMedia:
 
     def restart(self) -> None:
         self.events.append("restart")
-
-    def status(self) -> list[dict[str, Any]]:
-        return []
 
     async def run(self, url: str, token: str) -> None:
         assert (url, token) == ("ws://127.0.0.1:7880", "livekit-token")

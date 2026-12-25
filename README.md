@@ -19,7 +19,7 @@ Run this on the robot:
 curl -fsSL https://github.com/onlybrezel/botparty-client/releases/latest/download/install.sh | sudo sh
 ```
 
-It installs everything and then asks for the token, the camera, the motors and the speaker. Press
+It installs everything and then asks for the connection code, the camera, the motors and the speaker. Press
 Enter wherever the suggestion fits. At the end it says "Your robot is online."
 
 [Build your first robot](docs/first-robot.md) shows the wiring and every step.
@@ -43,6 +43,6 @@ The robot starts by itself when it is switched on.
 - [Working on the client](docs/development.md) and the [changelog](CHANGELOG.md)
 
 Still stuck? Open an [issue](https://github.com/onlybrezel/botparty-client/issues) and attach the file
-from `sudo botparty-robot report`. It does not contain your token.
+from `sudo botparty-robot report`. It does not contain your connection code.
 
 [MIT License](LICENSE)

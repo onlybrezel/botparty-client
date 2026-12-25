@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from .audio import DeviceKind, list_alsa_devices
+from .audio import DeviceKind, list_alsa_devices, sound_device_exists
 from .camera import has_pi_camera, list_cameras
 from .config import RobotConfig
 from .hardware.serial import usb_ports
@@ -32,7 +32,7 @@ class Device:
 
 @dataclass(frozen=True, slots=True)
 class ServiceState:
-    """online, rejected (bad token), offline (server not reached), starting or stopped"""
+    """online, rejected (wrong code), offline (server not reached), starting or stopped"""
 
     state: Literal["online", "rejected", "offline", "starting", "stopped"]
     detail: str = ""
@@ -59,7 +59,7 @@ def read_service_state(active: str, status: str, log: str) -> ServiceState:
         return ServiceState("stopped", errors[-1] if errors else "")
     if status == "Connected":
         return ServiceState("online", motors=motors)
-    if "rejected the token" in status:
+    if "rejected the connection code" in status:
         return ServiceState("rejected", status)
     if status in {"", "Connecting"}:
         return ServiceState("starting")
@@ -135,6 +135,9 @@ class Computer:
     def sound_devices(self, kind: DeviceKind) -> list[Device]:
         found = {device.card_id: device.name for device in list_alsa_devices(kind)}
         return [Device(card_id, name) for card_id, name in found.items()]
+
+    def has_sound_device(self, name: str, kind: DeviceKind) -> bool:
+        return sound_device_exists(name, kind)
 
     def speak(self, config: RobotConfig, text: str) -> None:
         from .speech import Speech

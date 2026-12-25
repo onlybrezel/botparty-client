@@ -3,7 +3,7 @@
 Not tested recently. Save this file as robot.py next to config.yaml and set
 hardware type: custom.
 
-Needs: sudo /opt/botparty/current/bin/pip install megapi (again after each update)
+Needs: sudo /opt/botparty/current/bin/pip install --target /etc/botparty megapi
 """
 
 from megapi import MegaPi

@@ -55,7 +55,7 @@ class GatewayConnection:
         on_command: Callable[[ControlCommand], None],
         on_emergency_stop: Callable[[], None],
         on_actions: Callable[[dict[str, Any]], None],
-        on_connected: Callable[[str], Awaitable[None]],
+        on_connected: Callable[[], Awaitable[None]],
         on_disconnected: Callable[[], Awaitable[None]],
         refresh_login: Callable[[], Awaitable[float | None]],
     ) -> None:
@@ -72,7 +72,6 @@ class GatewayConnection:
         self._ws: aiohttp.ClientWebSocketResponse[bool] | None = None
         self._connected = False
         self._retry_after_sec: float | None = None
-        self._shutdown_reason: str | None = None
         self._just_signed_in = False
         self._was_stable = False
 
@@ -107,7 +106,9 @@ class GatewayConnection:
                     self._just_signed_in = True
                     delay = 0.0
             except ReplacedByOtherRobot:
-                logger.warning("Another robot client is using this token. Waiting before retrying.")
+                logger.warning(
+                    "Another robot client is using this connection code. Waiting before retrying."
+                )
                 delay = MAX_RETRY_SEC
             except (aiohttp.ClientError, OSError, TimeoutError, RuntimeError) as exc:
                 logger.warning("Control connection failed: %s", str(exc) or type(exc).__name__)
@@ -142,8 +143,7 @@ class GatewayConnection:
             connected_at = time.monotonic()
             logger.info("The robot is online")
             try:
-                reason, self._shutdown_reason = self._shutdown_reason, None
-                await self._on_connected(reason or "reconnect")
+                await self._on_connected()
                 await self._listen(ws)
                 logger.warning("Control connection closed (code %s)", ws.close_code)
             finally:
@@ -195,9 +195,7 @@ class GatewayConnection:
         retry_after = data.get("retryAfterMs")
         seconds = retry_after / 1000.0 if isinstance(retry_after, (int, float)) else 12.0
         self._retry_after_sec = min(max(1.0, seconds), MAX_ANNOUNCED_PAUSE_SEC)
-        self._shutdown_reason = str(data.get("reason") or "restart")
-        message = _message(data, "The server restarts.")
-        logger.info("%s", message)
+        logger.info("%s", _message(data, "The server restarts."))
 
 
 def _read_event(raw: str) -> tuple[str, dict[str, Any]]:

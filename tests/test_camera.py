@@ -40,7 +40,7 @@ C920_FORMATS = """\
 
 def settings(**changes: Any) -> Any:
     values = {"id": "front", "label": "Front", "device": "test", "width": 1280, "height": 720}
-    values |= {"fps": 25, "bitrate": 1200, "on_demand": False, "fourcc": None, "encoder": "auto"}
+    values |= {"fps": 25, "bitrate": 1200, "fourcc": None, "encoder": "auto"}
     return CameraConfig(**(values | changes))
 
 
@@ -138,6 +138,56 @@ def test_auto_takes_the_first_free_camera_and_then_the_pi_camera(
     assert find_camera("auto") == "pi"
     with pytest.raises(CameraError, match="No camera found"):
         find_camera("auto", ["pi"])
+
+
+def test_equal_cameras_are_told_apart_by_their_socket(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    class Devices(type(Path())):  # type: ignore[misc]
+        def __new__(cls, *parts: Any) -> Any:
+            return Path(str(Path(*parts)).replace("/dev", str(tmp_path), 1))
+
+    monkeypatch.setattr(camera_module, "_camera_name", lambda _device: "HD Webcam")
+    monkeypatch.setattr(camera_module, "Path", Devices)
+    for folder, names in {
+        "by-id": {"usb-Webcam-index0": 0},
+        "by-path": {"usb-0:1.1-index0": 0, "usb-0:1.2-index0": 2},
+    }.items():
+        (tmp_path / "v4l" / folder).mkdir(parents=True)
+        for name, number in names.items():
+            (tmp_path / f"video{number}").touch()
+            (tmp_path / "v4l" / folder / name).symlink_to(tmp_path / f"video{number}")
+    monkeypatch.setattr(camera_module, "NUMBERED", f"{tmp_path}/video")
+    found = [Path(device).name for device, _name in camera_module.list_cameras()]
+    assert found == ["usb-0:1.1-index0", "usb-0:1.2-index0"]
+    (tmp_path / "video2").unlink()
+    (tmp_path / "v4l/by-path/usb-0:1.2-index0").unlink()
+    found = [Path(device).name for device, _name in camera_module.list_cameras()]
+    assert found == ["usb-Webcam-index0"]
+
+
+def test_a_camera_mounted_upside_down_is_turned(
+    fake_ffmpeg: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "formats").write_text(C920_FORMATS, encoding="utf-8")
+    fake_ffmpeg(f"cat {tmp_path}/formats >&2; exit 1")
+    for encoder in ("auto", "copy"):
+        device = str(tmp_path / "formats")
+        stream = CameraStream(settings(device=device, rotate=180, encoder=encoder))
+        input_format, chosen = stream._choose()
+        assert (input_format, chosen) == ("mjpeg", "libx264")
+        [command] = stream._commands(input_format, chosen, 1200)
+        assert ",hflip,vflip," in command[command.index("-vf") + 1]
+    monkeypatch.setattr(camera_module.shutil, "which", lambda name: f"/usr/bin/{name}")
+    [pi, ffmpeg] = _pi_commands(settings(device="pi", rotate=180))
+    assert pi[pi.index("--rotation") + 1] == "180"
+    assert "hflip" not in " ".join(ffmpeg)
+
+
+def _pi_commands(camera: Any) -> list[list[str]]:
+    stream = CameraStream(camera)
+    stream.device = "pi"
+    return stream._commands("", "libx264", 1200)
 
 
 def test_a_wrong_device_lists_the_cameras_that_exist(monkeypatch: pytest.MonkeyPatch) -> None:

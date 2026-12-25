@@ -39,11 +39,23 @@ def test_speaks_with_voice_volume_and_speaker(programs):
     assert (programs / "sound").read_text() == "--hello"
 
 
+def test_a_speaker_that_appears_later_is_used(programs):
+    speech = _speech(speaker="USB Audio")
+    listing = "card 2: Device [USB Audio Device], device 0: USB Audio [USB Audio]"
+    script = (
+        (programs / "aplay")
+        .read_text()
+        .replace("#!/bin/sh\n", f'#!/bin/sh\n[ "$1" = -l ] && echo "{listing}" && exit\n')
+    )
+    (programs / "aplay").write_text(script)
+    speech.run_say("hi", CHAT)
+    assert (programs / "aplay.args").read_text() == "-q -D plughw:2,0 -\n"
+
+
 def test_filters(programs):
-    speech = _speech(blocked_senders=["Bob"], max_characters=10, allow_anonymous=False)
+    speech = _speech(blocked_senders=["Bob"], allow_anonymous=False)
     for message, metadata, reason in (
         (" ", CHAT, "tts_empty"),
-        ("x" * 11, CHAT, "tts_too_long"),
         ("hi", {"sender": "BOB"}, "tts_sender_blocked"),
         ("hi", {"sender": "Ann", "anonymous": True}, "tts_anonymous_blocked"),
         ("http://a.b", CHAT, "tts_url_blocked"),

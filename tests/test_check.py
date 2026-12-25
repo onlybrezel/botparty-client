@@ -109,7 +109,7 @@ def test_robot_file_problems_name_the_line(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("state", "expected"),
     [
-        (ServiceState("rejected"), "BotParty rejected the token."),
+        (ServiceState("rejected"), "BotParty rejected the connection code."),
         (ServiceState("stopped", "It broke."), "The last message was: It broke."),
         (ServiceState("offline", "No answer."), "No answer."),
         (ServiceState("online", motors="robot.py line 3: oops"), "Motors: robot.py line 3: oops"),
@@ -119,6 +119,28 @@ def test_service_problems(tmp_path: Path, state: ServiceState, expected: str) ->
     computer = FakeComputer()
     computer.states = [state]
     assert expected in results(tmp_path, SERVER, computer)
+
+
+def test_a_robot_that_just_started_gets_a_moment(tmp_path: Path) -> None:
+    computer = FakeComputer()
+    computer.states = [ServiceState("starting"), ServiceState("online")]
+    computer.wait_until_online = lambda _seconds: computer.states[1]  # type: ignore[method-assign]
+    assert "OK       Robot: online" in results(tmp_path, SERVER, computer)
+
+
+def test_the_configured_sound_devices_must_exist(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(check.shutil, "which", lambda name: name)
+    text = results(tmp_path, SERVER)
+    assert "OK       Speaker: off" in text and "OK       Microphone: off" in text
+    computer = FakeComputer()
+    computer.speakers = [Device("Device", "USB Audio Device")]
+    sound = SERVER + "tts: {enabled: true, speaker: Device}\nmicrophone: C270\n"
+    text = results(tmp_path, sound, computer)
+    assert "OK       Speaker: USB Audio Device" in text
+    assert "PROBLEM  Microphone: none found." in text
+    computer.microphones = [Device("Other", "Other webcam")]
+    text = results(tmp_path, sound, computer)
+    assert 'Microphone: "C270" was not found.' in text and "Found: Other webcam." in text
 
 
 def test_file_that_the_service_cannot_read(tmp_path: Path) -> None:

@@ -12,7 +12,8 @@ import aiohttp
 
 from . import __version__
 from .client_state import logger
-from .protocol import MAX_MESSAGE_BYTES, parse_json
+from .protocol import parse_json
+from .redaction import redact_text
 from .ws_protocol import WS_EVENTS
 
 if TYPE_CHECKING:
@@ -61,6 +62,8 @@ class ServerApi:
             await self.send_telemetry()
 
     async def send_telemetry(self) -> None:
+        if self._client.stopping:
+            return  # the motors are locked now, but nobody pressed the emergency stop
         self._telemetry_sent_at = time.monotonic()
         payload = self.telemetry()
         try:
@@ -82,10 +85,12 @@ class ServerApi:
             timeout=aiohttp.ClientTimeout(total=5),
             allow_redirects=False,
         ) as response:
-            if response.status not in (200, 201, 204):
-                return None
-            raw = await response.content.read(MAX_MESSAGE_BYTES)
-            return parse_json(raw) if raw else {}
+            status, raw = response.status, await response.read()
+        if status == 401 and await self._client.renew_login(token):
+            return await self.post(path, body)
+        if status not in (200, 201, 204):
+            return None
+        return parse_json(raw) if raw else {}
 
     async def _post_logs(self, body: dict[str, Any]) -> bool:
         try:
@@ -108,6 +113,7 @@ class ServerApi:
             "cameraFrames": client.media.frames,
             "cameras": client.media.report(),
             "emergencyStopped": client.control.safety.emergency,
+            "motorProblem": redact_text(client.control.problem)[:200] or None,
         }
         return {key: value for key, value in values.items() if value is not None}
 

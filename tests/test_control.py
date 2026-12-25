@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import itertools
 import threading
+import weakref
 from typing import Any
 
 import pytest
@@ -270,6 +271,41 @@ def test_motors_that_did_not_start_are_tried_again(monkeypatch) -> None:
             robot.control._next_hardware_try = 0.0
             await robot.control.retry_hardware()
             assert (await robot.do("forward"))["status"] == "ACK"
+
+    asyncio.run(scenario())
+
+
+def test_a_function_that_hangs_does_not_block_the_dashboard(monkeypatch) -> None:
+    monkeypatch.setattr(control_module, "BUSY_TIMEOUT_SEC", 0.05)
+
+    async def scenario() -> None:
+        async with Robot(monkeypatch) as robot:
+            robot.hardware.release_command.clear()
+            robot.press("horn")
+            await until(robot.hardware.command_started.is_set)
+            with pytest.raises(RuntimeError, match="still running"):
+                await robot.control.restart_hardware()
+            robot.hardware.release_command.set()
+            await robot.control.restart_hardware()
+
+    asyncio.run(scenario())
+
+
+def test_the_old_driver_is_gone_before_the_new_one_starts(monkeypatch) -> None:
+    async def scenario() -> None:
+        async with Robot(monkeypatch) as robot:
+            old = weakref.ref(robot.hardware)
+            alive: list[bool] = []
+
+            def create(_config: Any) -> FakeHardware:
+                alive.append(old() is not None)
+                return FakeHardware()
+
+            monkeypatch.setattr(control_module, "create_hardware", create)
+            del robot.hardware
+            await robot.control.restart_hardware()
+            assert alive == [False]
+            robot.hardware = robot.control.handler  # type: ignore[assignment]
 
     asyncio.run(scenario())
 

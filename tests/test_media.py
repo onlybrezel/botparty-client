@@ -17,7 +17,7 @@ from botparty_robot.config import CameraConfig
 
 def camera(name: str = "front", **changes: Any) -> Any:
     values = {"id": name, "label": name.title(), "device": "test", "width": 640, "height": 480}
-    values |= {"fps": 25, "bitrate": 1200, "on_demand": False, "fourcc": None, "encoder": "auto"}
+    values |= {"fps": 25, "bitrate": 1200, "fourcc": None, "encoder": "auto"}
     return CameraConfig(**(values | changes))
 
 
@@ -45,10 +45,22 @@ class FakeRoom:
         self.log: list[str] = []
         self.handlers: dict[str, Any] = {}
         self.local_participant = self
+        self.remote_participants: dict[str, Any] = {}
+        self.is_recording = False
         self.token = ""
 
-    def on(self, event: str) -> Any:
+    def on(self, event: str, handler: Any = None) -> Any:
+        if handler is not None:
+            return self.handlers.setdefault(event, handler)
         return lambda handler: self.handlers.setdefault(event, handler)
+
+    def join(self, name: str) -> None:
+        self.remote_participants[name] = object()
+        self.handlers["participant_connected"](name)
+
+    def leave(self, name: str) -> None:
+        del self.remote_participants[name]
+        self.handlers["participant_disconnected"](name)
 
     async def connect(self, _url: str, token: str, _options: Any) -> None:
         self.token = token
@@ -135,7 +147,7 @@ async def running(media: Media) -> AsyncIterator[FakeRoom]:
 
 
 def states(media: Media) -> dict[str, str]:
-    return {entry["id"]: entry["state"] for entry in media.status()}
+    return {entry["id"]: entry["state"] for entry in media.report()}
 
 
 def test_track_names_match_what_the_website_expects() -> None:
@@ -147,22 +159,6 @@ def test_track_names_match_what_the_website_expects() -> None:
             assert media.connected and media.frames > 0
         assert room.log[-1] == "disconnected"
         assert not media.connected and states(media) == {"front": "off", "rear": "off"}
-
-    asyncio.run(scenario())
-
-
-def test_on_demand_camera_only_runs_while_selected() -> None:
-    async def scenario() -> None:
-        media = Media([camera(), camera("arm", on_demand=True)])
-        async with running(media) as room:
-            assert states(media) == {"front": "live", "arm": "off"}
-            media.set_policy(None, "arm")
-            await asyncio.sleep(0.05)
-            assert states(media)["arm"] == "live"
-            media.set_policy(None, "front")
-            await asyncio.sleep(0.05)
-            assert states(media)["arm"] == "off"
-            assert room.log == ["+camera", "+camera.arm", "-camera.arm"]
 
     asyncio.run(scenario())
 
@@ -181,6 +177,80 @@ def test_only_the_chosen_camera_is_sent() -> None:
             await asyncio.sleep(0.05)
             assert states(media) == {"front": "live", "rear": "live"}
             assert sorted(room.tracks.values()) == ["camera", "camera.rear"]
+
+    asyncio.run(scenario())
+
+
+def test_the_video_rests_while_nobody_is_watching(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(media_module, "REST_AFTER_SECONDS", 0.2)
+
+    async def scenario() -> None:
+        FakeStream.errors["rear"] = ["Camera was unplugged."]
+        media = Media([camera(), camera("rear")])
+        async with running(media) as room:
+            assert states(media)["front"] == "live"  # a moment, so that the owner can test it
+            room.join("robot-media:1234:obs")
+            await asyncio.sleep(1.2)
+            front, rear = media.report()
+            assert (front["state"], front["paused"]) == ("off", True)
+            assert rear["state"] == "error" and "paused" not in rear
+            assert room.tracks == {}
+
+            room.join("user-anna:1")
+            await asyncio.sleep(0.05)
+            assert "paused" not in media.report()[0] and states(media)["front"] == "live"
+            await asyncio.sleep(1.2)
+            assert states(media)["front"] == "live"
+
+            room.is_recording = True
+            room.leave("user-anna:1")
+            await asyncio.sleep(1.2)
+            assert states(media)["front"] == "live"
+            room.is_recording = False
+            media.set_policy(None, "rear", only_active=True)
+            media.set_policy(None, None)
+            await asyncio.sleep(1.5)
+            assert states(media)["front"] == "off"
+
+    asyncio.run(scenario())
+
+
+def test_the_microphone_rests_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(media_module, "REST_AFTER_SECONDS", 0.2)
+    running_now = []
+
+    async def sound(_device: str) -> AsyncIterator[bytes]:
+        running_now.append(1)
+        try:
+            while True:
+                yield b"\0" * media_module.FRAME_SAMPLES * 2
+                await asyncio.sleep(0.001)
+        finally:
+            running_now.pop()
+
+    class Sound(FakeSource):
+        def __init__(self, *_arguments: Any, **_options: Any) -> None:
+            pass
+
+        async def capture_frame(self, _frame: Any) -> None:  # type: ignore[override]
+            pass
+
+    monkeypatch.setattr(media_module, "microphone_frames", sound)
+    monkeypatch.setattr(media_module.rtc, "AudioSource", Sound)
+    monkeypatch.setattr(
+        media_module.rtc.LocalAudioTrack,
+        "create_audio_track",
+        lambda name, _source: SimpleNamespace(name=name),
+    )
+
+    async def scenario() -> None:
+        async with running(Media([], "default")) as room:
+            assert running_now and list(room.tracks.values()) == ["microphone"]
+            await asyncio.sleep(1.2)
+            assert not running_now and room.tracks == {}
+            room.join("user-anna:1")
+            await asyncio.sleep(0.05)
+            assert running_now and list(room.tracks.values()) == ["microphone"]
 
     asyncio.run(scenario())
 
@@ -251,12 +321,12 @@ def test_an_unplugged_camera_does_not_disturb_the_others(
         media = Media([camera(), camera("rear")])
         async with running(media):
             assert states(media) == {"front": "error", "rear": "live"}
-            assert media.status()[0]["error"] == "Camera was unplugged."
+            assert media.report()[0]["error"] == "Camera was unplugged."
             for _ in range(3):
                 media.restart()  # skips the wait
                 await asyncio.sleep(0.05)
             assert states(media) == {"front": "live", "rear": "live"}
-            assert media.status()[0]["error"] is None
+            assert "error" not in media.report()[0]
 
     with caplog.at_level(logging.INFO):
         asyncio.run(scenario())
@@ -275,7 +345,7 @@ def test_an_old_server_that_drops_the_video_is_named(
         async with running(media) as room:
             assert states(media) == {"front": "starting"} and media.frames == 0
             await asyncio.sleep(0.7)
-            assert media.status()[0]["error"] == OLD_SERVER
+            assert media.report()[0]["error"] == OLD_SERVER
             assert not room.tracks
 
     asyncio.run(scenario())

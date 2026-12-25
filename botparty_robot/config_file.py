@@ -18,7 +18,6 @@ from .config import (
     SafetyConfig,
     ServerConfig,
     TTSConfig,
-    default_state_directory,
     parse_config,
 )
 
@@ -76,8 +75,6 @@ def config_to_dict(config: RobotConfig) -> dict[str, Any]:
     result["hardware"] = _hardware(config.hardware)
     result["tts"] = _changed(config.tts, TTSConfig())
     result["safety"] = _changed(config.safety, SafetyConfig())
-    if config.state_directory != default_state_directory():
-        result["state_directory"] = str(config.state_directory)
     return {name: value for name, value in result.items() if value}
 
 

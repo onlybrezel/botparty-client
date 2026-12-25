@@ -22,10 +22,14 @@ def load_or_create_device_key(state_dir: Path) -> tuple[str, Path]:
         except FileExistsError:
             pass
         else:
-            with os.fdopen(descriptor, "w") as file:
-                file.write(secrets.token_hex(32) + "\n")
-                file.flush()
-                os.fsync(file.fileno())
+            try:
+                with os.fdopen(descriptor, "w") as file:
+                    file.write(secrets.token_hex(32) + "\n")
+                    file.flush()
+                    os.fsync(file.fileno())
+            except OSError:  # the card is full; half a key would stop every later start
+                path.unlink(missing_ok=True)
+                raise
         mode = path.lstat().st_mode
         key = path.read_text(encoding="ascii").strip()
     except (OSError, UnicodeError) as exc:

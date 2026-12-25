@@ -12,7 +12,6 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.alias_generators import to_camel
 
 MAX_MESSAGE_BYTES = 64 * 1024
-MAX_CLAIM_RESPONSE_BYTES = 128 * 1024
 
 
 def parse_json(raw: str | bytes) -> Any:

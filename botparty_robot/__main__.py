@@ -11,7 +11,15 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .config import DEFAULT_PATH, NO_TOKEN, ConfigError, RobotConfig, config_path, load_config
+from .config import (
+    DEFAULT_PATH,
+    NO_TOKEN,
+    ConfigError,
+    RobotConfig,
+    config_path,
+    default_state_directory,
+    load_config,
+)
 from .device_state import DeviceStateError, load_or_create_device_key
 
 logger = logging.getLogger("botparty")
@@ -37,7 +45,9 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", title="commands")
     commands.add_parser("setup", help="set up the robot step by step")
     commands.add_parser("check", help="find out what is wrong")
-    report = commands.add_parser("report", help="save a ZIP for a bug report, without your token")
+    report = commands.add_parser(
+        "report", help="save a ZIP for a bug report, without your connection code"
+    )
     report.add_argument("--output", metavar="FILE", type=Path, default=Path("botparty-report.zip"))
     return parser
 
@@ -84,7 +94,7 @@ def _run(path: Path) -> int:
             raise ConfigError(NO_TOKEN)
         for text in config.problems:
             logger.warning("%s: %s", path.name, text)
-        config.server.device_key, _ = load_or_create_device_key(config.state_directory)
+        config.server.device_key, _ = load_or_create_device_key(default_state_directory())
         return asyncio.run(_run_robot(config))
     except (ConfigError, DeviceStateError) as exc:
         logger.error("%s", exc)
@@ -119,7 +129,8 @@ def _report(path: Path, output: Path) -> int:
     from .report import write_report
 
     write_report(path, output, Computer())
-    print(f"Saved {output}. It does not contain your token. Attach it to your bug report.")
+    print(f"Saved {output.absolute()}. Attach it to your bug report.")
+    print("It does not contain your connection code.")
     return 0
 
 

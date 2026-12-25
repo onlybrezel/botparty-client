@@ -35,7 +35,7 @@ Leave the two jumpers on ENA and ENB in place.
 Do not connect the 5V terminal of the L298N to the Pi. With four motors, connect both motors of a
 side to the same two terminals.
 
-Other GPIO pins work too; setup asks for them. If a motor runs the wrong way, setup corrects that.
+Other GPIO pins work too; setup asks for them. If a side runs the wrong way, setup corrects that.
 
 ### Arduino
 
@@ -82,7 +82,7 @@ This takes a few minutes. Then the questions start:
 | Connection code | Paste it and press Enter. You do not see it while you paste. |
 | Camera | Press Enter to take the camera it found. With several cameras you can choose **All of them** and name each one. |
 | Motors | Pick how your motors are connected. With an L298N, press Enter if you used the pins above. |
-| Speaker | Pick one if the robot should read the chat aloud. It says a test sentence. |
+| Speaker | Pick one if the robot should read the chat aloud. It says a test sentence and asks for the language of the chat. |
 | Microphone | Pick one if viewers should hear what the robot hears. |
 
 Setup skips the speaker or microphone if there is none.
@@ -94,15 +94,17 @@ to change something; it keeps what you do not change.
 
 Before the motors turn, setup asks you to lift the robot. Put it on a box so that the wheels turn
 freely. The wheels then turn for a moment and setup asks what you saw. If a side turned the wrong way, or
-left and right are mixed up, it corrects the pins and tests again.
+left and right are mixed up, it corrects the pins of an L298N and tests again. For an Arduino or a Motor HAT
+it tells you which wires to swap.
 
 ## Drive
 
 Setup ends with "Your robot is online." Open the dashboard and drive a little yourself. Then press the
-emergency stop once and check that the robot stops. After an emergency stop only you can allow driving
-again.
+emergency stop once and check that the robot stops. After an emergency stop only you or a
+moderator can allow driving again.
 
-Nobody else sees the robot until you make it public in the dashboard.
+Nobody else sees the robot until you make it public in the dashboard. Before that you have to tick that you
+tested the emergency stop.
 
 A robot can fall down stairs or run over a cable. Leave it alone only where nothing can happen, and keep
 the switch of the motor battery within reach.
