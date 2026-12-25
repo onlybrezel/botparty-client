@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - The website can choose the picture of each camera (Smooth, Balanced, Sharp or Data saver) and whether all
   cameras are sent or only one. Without a choice, the settings file counts as before.
