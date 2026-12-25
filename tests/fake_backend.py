@@ -188,9 +188,10 @@ class FakeMedia:
         active_camera: str | None,
         pictures: dict[str, str],
         only_active: bool,
+        efficiency_mode: bool,
     ) -> None:
         self.events.append((bitrate, active_camera))
-        self.choice = (pictures, only_active)
+        self.choice = (pictures, only_active, efficiency_mode)
 
     def report(self) -> list[dict[str, Any]]:
         return [{"id": "front", "label": "Front", "state": "live"}]

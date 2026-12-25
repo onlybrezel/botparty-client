@@ -44,6 +44,7 @@ class StreamPolicy(WireModel):
     active_camera_id: str | None = None
     send_cameras: str | None = None  # ALL, or ONE for only the active camera
     pictures: dict[str, str] = Field(default_factory=dict)  # camera id: a name from PICTURES
+    efficiency_mode: bool = True  # pause the video while nobody is watching
 
 
 class ClaimResponse(WireModel):

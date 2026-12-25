@@ -212,6 +212,10 @@ def test_the_video_rests_while_nobody_is_watching(monkeypatch: pytest.MonkeyPatc
             await asyncio.sleep(1.5)
             assert states(media)["front"] == "off"
 
+            media.set_policy(None, None, efficiency_mode=False)
+            await asyncio.sleep(1.5)
+            assert states(media)["front"] == "live"
+
     asyncio.run(scenario())
 
 

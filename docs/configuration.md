@@ -119,6 +119,7 @@ Add these on the website like any other button. "Only me" keeps a button for you
 
 ## What is sent where
 
-The camera and the microphone rest while nobody is watching. The picture, and the sound if a microphone is on, go to the BotParty server and from there to the viewers.
+With the efficiency mode, the camera and the microphone rest while nobody is watching. It is on by default and can
+be turned off on the website under **Advanced**. The picture, and the sound if a microphone is on, go to the BotParty server and from there to the viewers.
 The client also sends its version, the state of the camera and values such as the processor load. Speech is
 made on the robot itself. The log is only sent for a limited time after you ask for it in the dashboard.

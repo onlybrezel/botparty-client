@@ -261,6 +261,7 @@ class BotPartyClient:
             (stream.active_camera_id or "").strip().lower(),
             stream.pictures,
             only_active=stream.send_cameras == "ONE",
+            efficiency_mode=stream.efficiency_mode,
         )
 
     # --- Video -------------------------------------------------------------------------

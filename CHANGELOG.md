@@ -11,7 +11,8 @@
 - A camera that is busy at the start no longer switches off the hardware encoder.
 - After the clock was set, the video no longer stays at a quarter of its pictures.
 - The claim token is now called connection code, as on the website. The settings file keeps `claim_token`.
-- The camera and the microphone rest while nobody is watching. They start again when someone opens the room.
+- Efficiency mode: the camera and the microphone rest while nobody is watching and start again when someone opens
+  the room. It is on by default. Turn it off on the website under **Advanced**.
 - `rotate: 180` turns the picture of a camera that is mounted upside down.
 - A slider with the command `speed` changes the speed of the Motor HAT.
 - The website tells the owner why the motors do not work.

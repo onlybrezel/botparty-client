@@ -352,11 +352,13 @@ class Media:
         active_camera: str | None,
         pictures: Mapping[str, str] | None = None,
         only_active: bool = False,
+        efficiency_mode: bool = True,
     ) -> None:
         """Apply what the owner chose on the website.
 
         The bitrate (kbit/s) is a limit for cameras without a picture of their own.
         """
+        self._efficiency_mode = efficiency_mode
         ids = [camera.settings.id for camera in self._cameras]
         active = active_camera if active_camera in ids else next(iter(ids), None)
         for camera in self._cameras:
@@ -422,20 +424,20 @@ class Media:
         return [*self._cameras, *([self._microphone] if self._microphone else [])]
 
     async def _rest_while_alone(self, room: rtc.Room, people_changed: asyncio.Event) -> None:
-        """Pause everything a minute after the last viewer has left."""
+        """Efficiency mode: pause everything a minute after the last viewer has left."""
         watched_at = time.monotonic()
         resting = False
         for source in self._sources:
             source.rest(False)
         while True:
             people_changed.clear()
-            if _is_watched(room):
+            if _is_watched(room) or not self._efficiency_mode:
                 watched_at = time.monotonic()
             alone = time.monotonic() - watched_at >= REST_AFTER_SECONDS
             if alone != resting:
                 resting = alone
                 logger.info(
-                    "Nobody is watching, the video rests" if alone else "Someone is watching"
+                    "Nobody is watching, the video rests" if alone else "The video starts again"
                 )
             for source in self._sources:
                 source.rest(resting)
