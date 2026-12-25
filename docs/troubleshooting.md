@@ -30,7 +30,11 @@ If the setup questions did not appear, run `sudo botparty-robot setup`.
 - **Webcam:** try another USB port. Only one program can use the camera at a time.
 - **Pi camera:** `rpicam-hello --list-cameras` must show it. If not, switch the Pi off and push the ribbon
   cable in firmly on both ends.
-- **The picture stutters:** set a smaller picture or a lower `bitrate` in the [settings](configuration.md).
+- **The picture stutters:** open the robot on the website, then **Advanced**. It shows how many pictures per
+  second arrive and lets you choose a smaller picture. The usual reasons:
+  - Two USB cameras share one connection. On a Raspberry Pi 4 this is true for all four sockets.
+  - The room is dark. Many webcams then expose longer and deliver only 15 to 20 pictures per second.
+  - The upload is too slow for the bitrate.
 
 ## The motors do not move
 

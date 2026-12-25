@@ -10,7 +10,6 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -20,11 +19,13 @@ from botparty_robot.camera import (
     CameraError,
     CameraStream,
     PtsSplitter,
+    closest_size,
     explain,
     find_camera,
     inspect_h264,
     split_avi,
 )
+from botparty_robot.config import CameraConfig
 
 SPS, PPS = b"\0\0\0\1\x67sps", b"\0\0\0\1\x68pps"
 KEY, DELTA = b"\0\0\0\1\x65key", b"\0\0\0\1\x41delta"
@@ -40,7 +41,7 @@ C920_FORMATS = """\
 def settings(**changes: Any) -> Any:
     values = {"id": "front", "label": "Front", "device": "test", "width": 1280, "height": 720}
     values |= {"fps": 25, "bitrate": 1200, "on_demand": False, "fourcc": None, "encoder": "auto"}
-    return SimpleNamespace(**(values | changes))
+    return CameraConfig(**(values | changes))
 
 
 def avi(*frames: bytes) -> bytes:
@@ -163,6 +164,40 @@ def test_encoder_choice(fake_ffmpeg: Any, monkeypatch: pytest.MonkeyPatch, tmp_p
     monkeypatch.setattr(camera_module, "_is_pi_4", lambda: True)
     assert choose(fourcc="MJPG") == ("mjpeg", "libx264")
     assert choose(fourcc="MJPG", width=1920, height=1080) == ("mjpeg", "h264_v4l2m2m")
+
+
+def test_the_closest_size_is_wide_and_within_the_limit() -> None:
+    hp = "1920x1080 1280x720 1024x768 640x480 800x600 640x360"
+    logitech = "640x480 800x448 864x480 960x720 1280x720 1600x896 1280x1024 1600x1200"
+    assert closest_size(hp, 864, 480) == (640, 360)
+    assert closest_size(logitech, 864, 480) == (864, 480)
+    assert closest_size(logitech, 1920, 1080) == (1600, 896)
+    assert closest_size("320x240 640x480", 1280, 720) == (640, 480)
+    assert closest_size("1920x1080", 640, 360) is None
+
+
+def test_a_picture_from_the_website_takes_a_size_the_camera_offers(
+    fake_ffmpeg: Any, tmp_path: Path
+) -> None:
+    (tmp_path / "formats").write_text(C920_FORMATS, encoding="utf-8")
+    fake_ffmpeg(f"cat {tmp_path}/formats >&2; exit 1")
+    device = str(tmp_path / "formats")
+
+    def choose(**changes: Any) -> tuple[tuple[str, str], str]:
+        stream = CameraStream(settings(device=device, **changes), closest=True)
+        return stream._choose(), stream.size
+
+    assert choose(width=1920, height=1080) == (("h264", "copy"), "1280x720")
+    assert choose(width=1920, height=1080, fourcc="MJPG") == (("mjpeg", "libx264"), "1920x1080")
+    assert choose(width=320, height=180, fourcc="MJPG") == (("mjpeg", "libx264"), "320x180")
+
+
+def test_damaged_pictures_are_counted_and_do_not_hide_the_error(fake_ffmpeg: Any) -> None:
+    warning = "[video4linux2 @ 0x1] [warning] Dequeued v4l2 buffer contains corrupted data (9 b)."
+    fake_ffmpeg(f"echo '{warning}' >&2; echo '[in#0] [error] It broke' >&2; echo '{warning}' >&2")
+    stream = CameraStream(settings())
+    assert collect(stream) == ([], "Camera test stopped. It broke")
+    assert stream.damaged == 2
 
 
 def test_the_encoder_knows_the_frame_rate() -> None:

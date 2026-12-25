@@ -12,12 +12,13 @@ import pytest
 import botparty_robot.client_media as media_module
 from botparty_robot.camera import CameraError
 from botparty_robot.client_media import OLD_SERVER, Media
+from botparty_robot.config import CameraConfig
 
 
 def camera(name: str = "front", **changes: Any) -> Any:
     values = {"id": name, "label": name.title(), "device": "test", "width": 640, "height": 480}
     values |= {"fps": 25, "bitrate": 1200, "on_demand": False, "fourcc": None, "encoder": "auto"}
-    return SimpleNamespace(**(values | changes))
+    return CameraConfig(**(values | changes))
 
 
 class FakeTrack:
@@ -85,9 +86,10 @@ class FakeStream:
     errors: ClassVar[dict[str, list[str]]] = {}
     bitrates: ClassVar[list[tuple[str, int]]] = []
 
-    def __init__(self, settings: Any, _taken: Any) -> None:
+    def __init__(self, settings: Any, _taken: Any, closest: bool = False) -> None:
         self.settings, self.device = settings, settings.device
-        self.encoder, self.size = "libx264", "640x480"
+        self.encoder, self.size = "libx264", f"{settings.width}x{settings.height}"
+        self.closest, self.damaged = closest, 0
         self.stopping = False
 
     async def frames(self, bitrate: int) -> AsyncIterator[tuple[bytes, bool]]:
@@ -161,6 +163,64 @@ def test_on_demand_camera_only_runs_while_selected() -> None:
             await asyncio.sleep(0.05)
             assert states(media)["arm"] == "off"
             assert room.log == ["+camera", "+camera.arm", "-camera.arm"]
+
+    asyncio.run(scenario())
+
+
+def test_only_the_chosen_camera_is_sent() -> None:
+    async def scenario() -> None:
+        media = Media([camera(), camera("rear")])
+        async with running(media) as room:
+            media.set_policy(None, "rear", only_active=True)
+            await asyncio.sleep(0.05)
+            assert states(media) == {"front": "off", "rear": "live"}
+            media.set_policy(None, "gone", only_active=True)  # then the main camera
+            await asyncio.sleep(0.05)
+            assert states(media) == {"front": "live", "rear": "off"}
+            media.set_policy(None, None)
+            await asyncio.sleep(0.05)
+            assert states(media) == {"front": "live", "rear": "live"}
+            assert sorted(room.tracks.values()) == ["camera", "camera.rear"]
+
+    asyncio.run(scenario())
+
+
+def test_a_picture_from_the_website_replaces_the_size_and_the_limit() -> None:
+    async def scenario() -> None:
+        media = Media([camera(), camera("rear")])
+        async with running(media) as room:
+            for _ in range(2):  # the server repeats itself
+                media.set_policy(500, None, {"front": "SHARP", "rear": "UNKNOWN"})
+                await asyncio.sleep(0.05)
+            front, rear = media.report()
+            assert (front["width"], front["height"], front["targetFps"]) == (1920, 1080, 30)
+            assert (rear["width"], rear["height"], rear["targetFps"]) == (640, 480, 25)
+            assert states(media) == {"front": "live", "rear": "live"}
+            # The new size needs a new track, the other camera keeps its own.
+            assert room.log.count("-camera") == 1 and "-camera.rear" not in room.log
+            media.set_policy(None, None)
+            await asyncio.sleep(0.05)
+            assert media.report()[0]["width"] == 640
+        rates = [rate for name, rate in FakeStream.bitrates if name == "front"]
+        assert rates == [1200, 5000, 1200]
+
+    asyncio.run(scenario())
+
+
+def test_the_report_counts_pictures_and_damage(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def scenario() -> None:
+        media = Media([camera()])
+        async with running(media):
+            assert "fps" not in media.report()[0]  # too early to say
+            monkeypatch.setattr(media_module, "MEASURE_SECONDS", 0.01)
+            source = media._cameras[0]
+            source._start_measuring()
+            source.stream.damaged += 1_000_000
+            await asyncio.sleep(0.05)
+            report = media.report()[0]
+            assert report["fps"] > 10 and report["damagedPercent"] == 100
+            await asyncio.sleep(0.05)
+            assert media.report()[0]["damagedPercent"] == 0  # only what is new
 
     asyncio.run(scenario())
 

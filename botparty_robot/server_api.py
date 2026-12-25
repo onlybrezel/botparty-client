@@ -106,6 +106,7 @@ class ServerApi:
             "livekitConnected": client.media.connected,
             "commandsReceived": client.control.commands_received,
             "cameraFrames": client.media.frames,
+            "cameras": client.media.report(),
             "emergencyStopped": client.control.safety.emergency,
         }
         return {key: value for key, value in values.items() if value is not None}

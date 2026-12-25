@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- The website can choose the picture of each camera (Smooth, Balanced, Sharp or Data saver) and whether all
+  cameras are sent or only one. Without a choice, the settings file counts as before.
+- The robot reports how many pictures per second each camera really delivers and how many were damaged on the
+  USB connection.
+- The name of cameras such as "UVC Camera (046d:081d)" is shown in full.
+
 ## 0.3.0
 
 Everything got simpler. Run the install command from the README; it also replaces version 0.2 and keeps

@@ -258,8 +258,11 @@ def test_video_follows_the_server_and_ends_with_a_withdrawn_token() -> None:
             assert events == [(None, ""), "run"]
 
             stream = {"targetBitrateKbps": 500, "activeCameraId": "Rear", "cameras": []}
+            stream |= {"sendCameras": "ONE", "pictures": {"rear": "SMOOTH"}}
             await server.send(actions_message(stream=stream))
             await until(lambda: events[-1] == (500, "rear"))
+            assert client.media.choice == ({"rear": "SMOOTH"}, True)  # type: ignore[attr-defined]
+            assert server.telemetry()["cameras"][0]["id"] == "front"
 
             server.claim_status = 401
             server.valid_login = "another-login"

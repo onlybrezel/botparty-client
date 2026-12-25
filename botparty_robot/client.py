@@ -245,7 +245,10 @@ class BotPartyClient:
 
     def _apply_stream_policy(self, stream: StreamPolicy) -> None:
         self.media.set_policy(
-            stream.target_bitrate_kbps, (stream.active_camera_id or "").strip().lower()
+            stream.target_bitrate_kbps,
+            (stream.active_camera_id or "").strip().lower(),
+            stream.pictures,
+            only_active=stream.send_cameras == "ONE",
         )
 
     # --- Video -------------------------------------------------------------------------

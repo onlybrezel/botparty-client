@@ -181,8 +181,18 @@ class FakeMedia:
         self.events: list[Any] = []
         self.connected = False
 
-    def set_policy(self, bitrate: int | None, active_camera: str | None) -> None:
+    def set_policy(
+        self,
+        bitrate: int | None,
+        active_camera: str | None,
+        pictures: dict[str, str],
+        only_active: bool,
+    ) -> None:
         self.events.append((bitrate, active_camera))
+        self.choice = (pictures, only_active)
+
+    def report(self) -> list[dict[str, Any]]:
+        return [{"id": "front", "label": "Front", "state": "live"}]
 
     def restart(self) -> None:
         self.events.append("restart")
