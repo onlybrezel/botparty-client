@@ -14,7 +14,7 @@ A wrong or unknown setting does not stop the robot; `check` tells you about it.
 
 ```yaml
 server:
-  claim_token: "..."
+  claim_token: "..."    # the connection code from the website
 
 camera:
   device: auto          # auto, pi (Pi camera), a path such as /dev/video2, or off
@@ -88,8 +88,12 @@ cameras:
     device: /dev/video2
     width: 640
     height: 480
-    on_demand: true     # only runs while somebody watches it
+    on_demand: true     # stays off unless it is the only camera chosen on the website
 ```
+
+On the website, **Advanced** can choose the picture of each camera. Such a choice replaces `width`, `height`,
+`fps` and `bitrate` from this file until you set it back to "As set on the robot". There you can also send
+only one camera.
 
 ## Rarely needed
 

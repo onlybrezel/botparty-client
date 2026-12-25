@@ -2,7 +2,7 @@
 
 Wrong or unknown settings never stop the robot: each one adds a plain sentence to
 ``config.problems`` and the default is used. Only a file that cannot be read, or a
-bad server address, raises ``ConfigError``. A missing claim token is an empty string.
+bad server address, raises ``ConfigError``. A missing connection code is an empty string.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ DEFAULT_PATH = Path("/etc/botparty/config.yaml")
 DEFAULT_URL = "https://botparty.live"
 EXAMPLES_URL = "https://github.com/onlybrezel/botparty-client/tree/main/examples/hardware"
 NO_TOKEN = (
-    "No claim token set. Copy it from Dashboard > your robot, then run: sudo botparty-robot setup"
+    "No connection code set. Get one on your robot's page, then run: sudo botparty-robot setup"
 )
 HARDWARE_TYPES = ("none", "l298n", "serial", "motor_hat", "custom")
 MOVED_TO_EXAMPLES = (

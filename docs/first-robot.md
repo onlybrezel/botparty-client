@@ -65,7 +65,7 @@ Any other hardware works with a [robot.py of your own](custom-robot.md).
 ## Create the robot on the website
 
 Sign in on [botparty.live](https://botparty.live), open the [dashboard](https://botparty.live/dashboard) and
-create a robot. Copy its claim token. It connects your Pi with this robot, so keep it to yourself.
+create a robot. Copy its connection code. It connects your Pi with this robot, so keep it to yourself.
 
 ## Install
 
@@ -79,8 +79,8 @@ This takes a few minutes. Then the questions start:
 
 | Question | What to do |
 | --- | --- |
-| Claim token | Paste it and press Enter. You do not see it while you paste. |
-| Camera | Press Enter to take the camera it found. |
+| Connection code | Paste it and press Enter. You do not see it while you paste. |
+| Camera | Press Enter to take the camera it found. With several cameras you can choose **All of them** and name each one. |
 | Motors | Pick how your motors are connected. With an L298N, press Enter if you used the pins above. |
 | Speaker | Pick one if the robot should read the chat aloud. It says a test sentence. |
 | Microphone | Pick one if viewers should hear what the robot hears. |

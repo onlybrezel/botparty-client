@@ -250,7 +250,8 @@ class RobotControl:
             time.monotonic() >= self._next_hardware_try
         ):
             async with self._hardware_lock:
-                self.handler = await asyncio.to_thread(self._start_hardware)
+                if isinstance(self.handler, MissingHardware):  # not found in the meantime
+                    self.handler = await asyncio.to_thread(self._start_hardware)
 
     def _start_hardware(self) -> BaseHardware:
         """Start the motor driver. A robot with a broken driver still streams video."""

@@ -9,7 +9,7 @@ and lets visitors drive the robot and make it talk.
   A PC with Debian 12 or newer, or Ubuntu 24.04, works too.
 - A USB webcam or a Pi camera.
 - For driving: motors with an L298N driver, an Arduino or an Adafruit Motor HAT.
-- A robot in your [dashboard](https://botparty.live/dashboard) and its claim token.
+- A robot in your [dashboard](https://botparty.live/dashboard) and its connection code.
 
 ## Install
 

@@ -10,7 +10,14 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
-from .config import ConfigError, HardwareConfig, RobotConfig, load_config, parse_config
+from .config import (
+    CameraConfig,
+    ConfigError,
+    HardwareConfig,
+    RobotConfig,
+    load_config,
+    parse_config,
+)
 from .config_file import has_camera_list, share_with_service, write_config
 from .devices import Computer, Device
 
@@ -131,10 +138,11 @@ class Wizard:
     def token(self) -> None:
         old = self.config.server.claim_token
         if old:
-            question = f"Claim token [keep the one ending in {old[-4:]}]: "
+            question = f"Connection code [keep the one ending in {old[-4:]}]: "
         else:
             self.terminal.say(
-                "On the website, open Dashboard > your robot and copy the claim token."
+                "Copy the connection code from your robot's page on the website. If you no longer\n"
+                "have it, create a new one there under Advanced."
             )
             question = "Paste it here (it stays hidden) and press Enter: "
         while True:
@@ -143,14 +151,17 @@ class Wizard:
                 return
             if TOKEN.fullmatch(answer):
                 break
-            self.terminal.say("That is not a claim token. Copy the whole token and try again.")
+            self.terminal.say("That is not a connection code. Copy the whole code and try again.")
         self.config.server.claim_token = answer
-        self.terminal.say(f"Thanks. The token ends in {answer[-4:]}.")
+        self.terminal.say(f"Thanks. The code ends in {answer[-4:]}.")
 
     def camera(self) -> None:
         if has_camera_list(self.config):
-            self.terminal.say("Cameras: your list of cameras stays as it is.")
-            return
+            names = ", ".join(camera.label for camera in self.config.cameras)
+            if self.yes(f"Keep your cameras ({names})?"):
+                return
+            self.config.cameras = []
+            self.config.camera = CameraConfig()
         camera = self.config.camera
         current = camera.device
         while True:
@@ -166,17 +177,53 @@ class Wizard:
         default = values.index(current) if current in values else 0
         if current == "off":
             default = len(found)
-        choice = self.choose("Camera:", [*(device.label for device in found), "No camera"], default)
+        options = [*(device.label for device in found), "No camera"]
+        if len(found) > 1:
+            options.append("All of them")
+        choice = self.choose("Camera:", options, default)
         if choice == len(found):
             camera.device = "off"
             return
+        if choice > len(found):
+            self.all_cameras(found[:8])
+            return
         # A single camera is found again by itself, whatever port it is plugged into.
         camera.device = "auto" if len(found) == 1 else values[choice]
+        self.test_picture(values[choice])
+
+    def all_cameras(self, found: Sequence[Device]) -> None:
+        main = found[self.choose("Main camera:", [device.label for device in found])]
+        cameras: list[CameraConfig] = []
+
+        def name(answer: str) -> CameraConfig:
+            camera_id = re.sub(r"[^a-z0-9]+", "-", answer.lower()).strip("-")[:32]
+            if not re.match("[a-z]", camera_id):
+                raise ValueError("Start with a letter, for example Front.")
+            if camera_id in {camera.id for camera in cameras}:
+                raise ValueError("Another camera has this name.")
+            return CameraConfig(id=camera_id, label=answer[:64])
+
+        for device in (main, *(device for device in found if device is not main)):
+            usual = ["Front", "Rear"][len(cameras)] if len(cameras) < 2 else ""
+            question = f"Name for {device.label}"
+            camera = self.value(question, usual or f"Camera {len(cameras) + 1}", name)
+            camera.device = device.value
+            if cameras:
+                camera.width, camera.height = 640, 360
+            cameras.append(camera)
+            self.test_picture(device.value)
+        self.config.cameras, self.config.camera = cameras, cameras[0]
+        self.terminal.say(
+            "The main camera sends a large picture and the others a small one, because cameras\n"
+            "often share one USB connection. You can change this on the website under Advanced."
+        )
+
+    def test_picture(self, device: str) -> None:
         self.terminal.say("Taking a test picture ...")
-        if self.computer.camera_works(values[choice]):
+        if self.computer.camera_works(device):
             self.terminal.say("The camera works.")
             return
-        users = "" if values[choice] == "pi" else self.computer.device_users(values[choice])
+        users = "" if device == "pi" else self.computer.device_users(device)
         if users:
             self.terminal.say(
                 f"The camera is in use by another program ({users}). Stop that program."

@@ -6,6 +6,12 @@
   cameras are sent or only one. Without a choice, the settings file counts as before.
 - The robot reports how many pictures per second each camera really delivers and how many were damaged on the
   USB connection.
+- Setup can use all connected cameras at once and asks for a name for each.
+- The website says why a camera shows no picture.
+- A camera that is busy at the start no longer switches off the hardware encoder.
+- After the clock was set, the video no longer stays at a quarter of its pictures.
+- The claim token is now called connection code, as on the website. The settings file keeps `claim_token`.
+- The log says why the video connection ended.
 - The name of cameras such as "UVC Camera (046d:081d)" is shown in full.
 
 ## 0.3.0

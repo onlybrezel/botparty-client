@@ -53,7 +53,7 @@ def test_the_network_is_checked_even_without_a_usable_file(tmp_path: Path) -> No
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("server:\n  claim_token: PASTE_YOUR_CLAIM_TOKEN_HERE\n", "No claim token set."),
+        ("server:\n  claim_token: PASTE_YOUR_CLAIM_TOKEN_HERE\n", "No connection code set."),
         (SERVER + "hardwear: {type: none}\n", 'Did you mean "hardware"?'),
         (SERVER + "camera: {device: /dev/nothing}\n", f"Found: {WEBCAM.value} (HD Webcam C270)"),
         (SERVER + "hardware: {type: custom}\n", "cannot read"),
@@ -188,4 +188,4 @@ def test_running_without_a_token_stops_with_code_2(tmp_path: Path, caplog) -> No
     path = tmp_path / "config.yaml"
     path.write_text("server: {}\n", encoding="utf-8")
     assert __main__.main(["--config", str(path)]) == 2
-    assert "No claim token set" in caplog.text
+    assert "No connection code set" in caplog.text

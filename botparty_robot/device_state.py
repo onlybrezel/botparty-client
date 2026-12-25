@@ -33,5 +33,5 @@ def load_or_create_device_key(state_dir: Path) -> tuple[str, Path]:
     if not stat.S_ISREG(mode) or mode & 0o077:
         raise DeviceStateError(f"{path} must be a file only the robot can read. Delete it.")
     if not re.fullmatch(r"[0-9a-f]{64}", key):
-        raise DeviceStateError(f"{path} is damaged. Delete it and use a new claim token.")
+        raise DeviceStateError(f"{path} is damaged. Delete it and use a new connection code.")
     return key, path

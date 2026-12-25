@@ -174,6 +174,53 @@ def test_the_closest_size_is_wide_and_within_the_limit() -> None:
     assert closest_size(logitech, 1920, 1080) == (1600, 896)
     assert closest_size("320x240 640x480", 1280, 720) == (640, 480)
     assert closest_size("1920x1080", 640, 360) is None
+    assert closest_size("1920x1080 640x480 320x180", 864, 480) == (640, 480)
+
+
+def test_a_pi_camera_gets_a_width_that_needs_no_padding(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(camera_module.shutil, "which", lambda name: f"/usr/bin/{name}")
+    stream = CameraStream(settings(device="pi", width=864, height=480), closest=True)
+    stream._choose()
+    assert stream.size == "768x432"
+
+
+def test_only_an_error_of_the_encoder_switches_it_off(
+    fake_ffmpeg: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def attempt(message: str) -> bool:
+        fake_ffmpeg(f"echo '{message}' >&2; exit 1")
+        monkeypatch.setitem(camera_module._working_encoders, "h264_v4l2m2m", True)
+        monkeypatch.setattr(camera_module, "_is_pi_4", lambda: False)
+        collect(CameraStream(settings()))
+        return camera_module._working_encoders["h264_v4l2m2m"]
+
+    assert attempt("[in#0] [error] Device or resource busy")
+    assert not attempt("[h264_v4l2m2m @ 0x1] [error] Could not find a valid device")
+
+
+def test_a_stop_during_the_start_is_not_lost(
+    fake_ffmpeg: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "video.avi").write_bytes(avi(SPS + PPS + KEY, DELTA))
+    fake_ffmpeg(f"cat {tmp_path}/video.avi; exec sleep 20")
+    stream = CameraStream(settings())
+    spawn = camera_module.spawn_pipeline
+
+    async def slow(*arguments: Any) -> Any:
+        process = await spawn(*arguments)
+        stream.stop()
+        return process
+
+    monkeypatch.setattr(camera_module, "spawn_pipeline", slow)
+    assert collect(stream) == ([], "")
+
+
+def test_a_changed_clock_starts_the_camera_again(fake_ffmpeg: Any, tmp_path: Path) -> None:
+    (tmp_path / "video.avi").write_bytes(avi(SPS + PPS + KEY, DELTA))
+    fake_ffmpeg(f"cat {tmp_path}/video.avi; exec sleep 20")
+    stream = CameraStream(settings())
+    stream._clock = time.time() - time.monotonic() - 2
+    assert collect(stream) == ([], "")
 
 
 def test_a_picture_from_the_website_takes_a_size_the_camera_offers(

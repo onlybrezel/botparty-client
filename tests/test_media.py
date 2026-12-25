@@ -89,7 +89,7 @@ class FakeStream:
     def __init__(self, settings: Any, _taken: Any, closest: bool = False) -> None:
         self.settings, self.device = settings, settings.device
         self.encoder, self.size = "libx264", f"{settings.width}x{settings.height}"
-        self.closest, self.damaged = closest, 0
+        self.closest, self.damaged, self.counts_damage = closest, 0, True
         self.stopping = False
 
     async def frames(self, bitrate: int) -> AsyncIterator[tuple[bytes, bool]]:
@@ -221,6 +221,9 @@ def test_the_report_counts_pictures_and_damage(monkeypatch: pytest.MonkeyPatch) 
             assert report["fps"] > 10 and report["damagedPercent"] == 100
             await asyncio.sleep(0.05)
             assert media.report()[0]["damagedPercent"] == 0  # only what is new
+            source.stream.counts_damage = False
+            await asyncio.sleep(0.05)
+            assert "damagedPercent" not in media.report()[0]
 
     asyncio.run(scenario())
 

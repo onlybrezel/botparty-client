@@ -129,11 +129,24 @@ def _camera_formats(device: str) -> dict[str, str]:
 
 
 def closest_size(offered: str, width: int, height: int) -> tuple[int, int] | None:
-    """The largest offered size within the limit, wide if there is one."""
+    """The largest offered size within the limit. Wide, unless that is much smaller."""
     sizes = [(int(w), int(h)) for w, h in re.findall(r"(\d+)x(\d+)", offered)]
     fitting = [(w, h) for w, h in sizes if w * h <= width * height and w % 2 == h % 2 == 0]
     wide = [(w, h) for w, h in fitting if abs(w / h - 16 / 9) < 0.05]
-    return max(wide or fitting, key=lambda size: size[0] * size[1], default=None)
+    largest = max(fitting, key=lambda size: size[0] * size[1], default=None)
+    widest = max(wide, key=lambda size: size[0] * size[1], default=None)
+    if largest and widest and widest[0] * widest[1] * 2 >= largest[0] * largest[1]:
+        return widest
+    return largest
+
+
+def _damage_is_visible() -> bool:
+    """False if the kernel drops damaged pictures itself, then nobody can count them."""
+    try:
+        text = Path("/sys/module/uvcvideo/parameters/nodrop").read_text(encoding="utf-8")
+    except OSError:
+        return True
+    return text.strip() != "0"
 
 
 def _has_pi_encoder() -> bool:
@@ -171,6 +184,8 @@ class CameraStream:
     ) -> None:
         self.settings = settings
         self.damaged = 0  # pictures that broke on the way from the camera
+        self.counts_damage = False
+        self._clock = 0.0  # wall clock minus monotonic clock at the start of ffmpeg
         self._closest = closest  # width and height are a limit, take what the camera offers
         self.device = settings.device
         self.encoder = ""
@@ -188,7 +203,12 @@ class CameraStream:
         if shutil.which("ffmpeg") is None:
             raise CameraError("ffmpeg is not installed. Run: sudo apt install ffmpeg")
         self.device = find_camera(self.settings.device, self._taken)
+        self.counts_damage = self.device not in {"pi", "test"} and _damage_is_visible()
         wanted = self.settings.encoder
+        if self.device == "pi" and self._closest and self.settings.width % 128:
+            # A Pi 5 fills up the rows of other widths, and ffmpeg would show stripes.
+            width = self.settings.width // 128 * 128
+            self.settings = replace(self.settings, width=width, height=width * 9 // 16)
         if self.device == "pi" and wanted in {"auto", "copy"}:
             fits = self.settings.width <= 1920 and self.settings.height <= 1088
             return "", "rpicam" if fits and _has_pi_encoder() else "libx264"
@@ -258,7 +278,8 @@ class CameraStream:
                 # An encoder that is too slow would stay a second behind the camera: of pictures
                 # older than 0.3 s only every fourth is encoded.
                 ffmpeg.insert(1, "-copyts")
-                age = f"RTCTIME/1000000-{time.time() - time.monotonic():.3f}-T"
+                self._clock = time.time() - time.monotonic()
+                age = f"RTCTIME/1000000-{self._clock:.3f}-T"
                 filters.append(f"setpts='if(between({age},0.3,5)*mod(N,4),0/0,PTS)'")
                 filters.append("select='not(isnan(pts))'")
             fit = f"scale={width}:{height}:force_original_aspect_ratio=decrease:flags=fast_bilinear"
@@ -286,6 +307,9 @@ class CameraStream:
             return
         commands = self._commands(input_format, self.encoder, bitrate)
         process = await spawn_pipeline(commands, OUTPUT_BUFFER_BYTES)
+        if self._stopping:  # stopped while the programs were starting
+            await stop_process(process)
+            return
         self._process = process
         assert process.stdout is not None and process.stderr is not None
         errors: list[str] = []
@@ -305,7 +329,8 @@ class CameraStream:
                 await asyncio.wait_for(error_reader, 1)
         if self._stopping:
             return
-        if self.encoder == "h264_v4l2m2m" and self.settings.encoder == "auto" and not count:
+        broken = not count and any("h264_v4l2m2m" in line for line in errors)
+        if self.encoder == "h264_v4l2m2m" and self.settings.encoder == "auto" and broken:
             _working_encoders[self.encoder] = False  # next time with libx264
         raise CameraError(failure or explain(self.device, errors))
 
@@ -320,6 +345,11 @@ class CameraStream:
         need_keyframe = True
         buffer = bytearray()
         while chunk := await _read(stream, NO_PICTURE_SECONDS):
+            if self._clock and abs(time.time() - time.monotonic() - self._clock) > 0.2:
+                # ffmpeg would take every picture for an old one, or no old one for old.
+                logger.info("The clock was set, starting camera %s again", self.device)
+                self.stop()
+                return
             buffer += chunk
             waiting = split(buffer)
             while len(waiting) > most_waiting and (chunk := await _read(stream, 0.01, b"")):

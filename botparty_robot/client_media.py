@@ -114,13 +114,16 @@ class _Camera:
             "height": settings.height,
             "targetFps": settings.fps,
         }
+        if self.error:
+            result["error"] = redact_text(self.error)[:200]
         if self.state == "live" and self._measured_from is not None:
             since, frames, damaged = self._measured_from
             seconds = time.monotonic() - since
             if seconds >= MEASURE_SECONDS:
                 good, bad = self.frames - frames, self.stream.damaged - damaged
                 result["fps"] = round(good / seconds, 1)
-                result["damagedPercent"] = round(100 * bad / max(1, good + bad))
+                if self.stream.counts_damage:
+                    result["damagedPercent"] = round(100 * bad / max(1, good + bad))
                 if seconds >= 2 * MEASURE_SECONDS:
                     self._start_measuring()
         return result
@@ -144,19 +147,20 @@ class _Camera:
             self.state, self.error = "off", None
             await self.wanted.wait()
         self.state = "starting"
-        async with contextlib.aclosing(self.stream.frames(self.bitrate)) as frames:
+        stream = self.stream  # configure() can replace it at any time
+        async with contextlib.aclosing(stream.frames(self.bitrate)) as frames:
             async for data, keyframe in frames:
-                if self._source is not None and self._size != self.stream.size:
+                if self._source is not None and self._size != stream.size:
                     await self.close(room)  # a track keeps the size it was published with
                 if self._source is None:
-                    await self._open(room)
-                self._send(data, keyframe)
+                    await self._open(room, stream)
+                self._send(data, keyframe, stream)
                 await self._check_delivery()
                 if self._delivered and self.state != "live":
                     self._set_live()
 
-    async def _open(self, room: rtc.Room) -> None:
-        settings = self.stream.settings
+    async def _open(self, room: rtc.Room, stream: CameraStream) -> None:
+        settings = stream.settings
         source = rtc.EncodedVideoSource(settings.width, settings.height)
         name = "camera" if settings.id == "front" else f"camera.{settings.id}"
         track = rtc.LocalVideoTrack.create_video_track(name, source)
@@ -170,8 +174,9 @@ class _Camera:
             self._sid = await _publish(room, track, options)
         except (PublishTrackError, TimeoutError) as exc:
             logger.debug("Publishing failed: %s", redact_text(str(exc)))
-            raise _Refused(OLD_SERVER) from None
-        self._source, self._track, self._size = source, track, self.stream.size
+            await source.aclose()
+            raise _Refused(BLOCKED if isinstance(exc, TimeoutError) else OLD_SERVER) from None
+        self._source, self._track, self._size = source, track, stream.size
         self._progress_at = self._next_check = time.monotonic()
         self._delivered = False
         self._packets = 0
@@ -195,6 +200,9 @@ class _Camera:
             self._packets, self._progress_at = packets, now
             self._delivered = True
         elif self._delivered and now - self._progress_at > STUCK_TIMEOUT_SECONDS:
+            logger.info(
+                "Camera %s: nothing was sent for %d s", self.settings.id, STUCK_TIMEOUT_SECONDS
+            )
             self.connection_stuck.set()
         elif not self._delivered and now - self._progress_at > DELIVERY_TIMEOUT_SECONDS:
             raise _Refused(BLOCKED if outgoing else OLD_SERVER)
@@ -208,15 +216,15 @@ class _Camera:
             *(self.bitrate, self.stream.encoder),
         )
 
-    def _send(self, data: bytes, keyframe: bool) -> None:
+    def _send(self, data: bytes, keyframe: bool, stream: CameraStream) -> None:
         assert self._source is not None
         self._last_timestamp = max(self._last_timestamp + 1, time.monotonic_ns() // 1000)
         kind = rtc.EncodedFrameType
         self._source.capture_frame(
             rtc.EncodedVideoFrame(
                 data=data,
-                width=self.stream.settings.width,
-                height=self.stream.settings.height,
+                width=stream.settings.width,
+                height=stream.settings.height,
                 codec=rtc.VideoCodec.H264,
                 frame_type=kind.ENCODED_FRAME_KEY if keyframe else kind.ENCODED_FRAME_DELTA,
                 timestamp_us=self._last_timestamp,
@@ -350,6 +358,9 @@ class Media:
             if reasons[:1] == [rtc.DisconnectReason.DUPLICATE_IDENTITY]:
                 self._report("This robot is running twice. The other one took over the video.")
             else:
+                if reasons and reasons[0] is not None:
+                    reason = rtc.DisconnectReason.Name(reasons[0])
+                    logger.info("The video server ended the connection: %s", reason)
                 self._report("The video connection was lost. Connecting again.")
         finally:
             self.connected = False
