@@ -203,11 +203,13 @@ class CameraStream:
         self._closest = closest  # width and height are a limit, take what the camera offers
         self.device = settings.device
         self.encoder = ""
+        self._choice: tuple[str, str] | None = None  # kept until something goes wrong
         self._taken = taken
         # The camera's own H.264 cannot be turned, or it turned out to be unusable.
         self._encode_always = settings.rotate != 0
         self._process: asyncio.subprocess.Process | None = None
         self._stopping = False
+        self._forget_choice = False
 
     @property
     def size(self) -> str:
@@ -323,7 +325,9 @@ class CameraStream:
     async def frames(self, bitrate: int) -> AsyncGenerator[tuple[bytes, bool]]:
         """Yield (H.264 frame, is keyframe), starting with a keyframe."""
         self._stopping = False
-        input_format, self.encoder = await asyncio.to_thread(self._choose)
+        # Asking the camera takes a second, which a viewer would wait for after a pause.
+        choice, self._choice = self._choice, None
+        input_format, self.encoder = choice or await asyncio.to_thread(self._choose)
         if self._stopping:
             return
         commands = self._commands(input_format, self.encoder, bitrate)
@@ -349,6 +353,9 @@ class CameraStream:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(error_reader, 1)
         if self._stopping:
+            if count and not self._forget_choice:
+                self._choice = input_format, self.encoder
+            self._forget_choice = False
             return
         broken = not count and any("h264_v4l2m2m" in line for line in errors)
         if self.encoder == "h264_v4l2m2m" and self.settings.encoder == "auto" and broken:
@@ -394,7 +401,7 @@ class CameraStream:
                 too_much = seconds > 5 and received * 8 / 1000 / seconds > bitrate * 1.5
                 if too_much or now - last_keyframe > MAX_KEYFRAME_GAP_SECONDS:
                     logger.info("The H.264 of camera %s does not fit, encoding it", self.device)
-                    self._encode_always = True
+                    self._encode_always = self._forget_choice = True
                     self.stop()
                     return
             if len(waiting) > most_waiting:

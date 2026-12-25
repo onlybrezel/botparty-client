@@ -317,6 +317,28 @@ def test_camera_h264_without_regular_keyframes_is_encoded_instead(
     assert stream._choose()[1] == "libx264"
 
 
+def test_a_camera_that_was_only_paused_is_not_asked_again(
+    fake_ffmpeg: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "video.avi").write_bytes(avi(SPS + PPS + KEY, DELTA))
+    fake_ffmpeg(f"cat {tmp_path}/video.avi; exec sleep 20")
+    stream = CameraStream(settings())
+    asked: list[int] = []
+    monkeypatch.setattr(stream, "_choose", lambda: asked.append(1) or ("", "libx264"))
+
+    async def watch() -> None:
+        async for _frame in stream.frames(1200):
+            stream.stop()
+
+    asyncio.run(watch())
+    asyncio.run(watch())
+    assert len(asked) == 1
+    fake_ffmpeg("exit 1")  # now it was unplugged
+    assert collect(stream)[1]
+    collect(stream)
+    assert len(asked) == 2
+
+
 def test_a_silent_camera_is_reported_and_its_process_ends(
     fake_ffmpeg: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
