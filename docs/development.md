@@ -15,6 +15,7 @@ A server on your own computer needs `url: http://localhost:3001` and `allow_inse
 the settings file, the token and the state folder.
 
 `scripts/check.sh` runs all checks: formatting, lint, types, links in the docs and tests.
+Every pull request runs them on GitHub with Python 3.11 and 3.13.
 
 ## Where things are
 
