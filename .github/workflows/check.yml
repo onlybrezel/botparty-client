@@ -1,6 +1,6 @@
 name: Check
 
-# Runs on Avrea, https://console.avrea.com. Only pull requests: main moves by merging what was checked here.
+# Only pull requests: main moves by merging what was checked here.
 on:
   pull_request:
   workflow_dispatch:
@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   check:
-    runs-on: avrea-ubuntu-latest-2-vcpu
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       matrix:
