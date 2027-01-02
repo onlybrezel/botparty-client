@@ -55,7 +55,8 @@ print(max(found, key=lambda r: [int(n) for n in r["version"].split(".")])["ident
         -test-timeouts-enabled YES -maximum-test-execution-time-allowance 360 ${only[@]+"${only[@]}"} \
         > "build/$name.log" 2>&1 || status=$?
     kill -INT "$recorder" 2> /dev/null || true
-    wait "$recorder" 2> /dev/null || true
+    for _ in $(seq 20); do kill -0 "$recorder" 2> /dev/null && sleep 1; done # until the file is complete
+    kill -KILL "$recorder" 2> /dev/null || true
     grep -E "^Test [Cc]ase .*(passed|failed)|error:|^NOTE|Executed|Fatal error" "build/$name.log" | sort -u | head -80 || true
     [ "$status" = 0 ] || tail -5 "build/$name.log"
     mkdir -p "$results/$name"
