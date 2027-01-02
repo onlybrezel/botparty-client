@@ -34,9 +34,8 @@ To use your own server, tap **Use another server**. Its address has to start wit
 
 ## Connect a board
 
-1. Wire the board and upload its sketch. It is the same as for Android phones:
-   [ESP32](android.md#connect-an-esp32-with-bluetooth) or
-   [Arduino with an HM-10](android.md#connect-an-arduino-with-bluetooth).
+1. Wire the board as its sketch says at the top, and upload the sketch. You find the sketches in
+   [examples/arduino](../examples/arduino).
 2. Switch the board on and hold it close to the iPhone.
 3. In the app, tap **No board**, then **Find board**, and pick yours.
 
