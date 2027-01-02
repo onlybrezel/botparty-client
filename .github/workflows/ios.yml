@@ -61,6 +61,7 @@ jobs:
           uv venv --quiet --python 3.13 build/venv
           uv pip install --quiet --python build/venv -r ../requirements.txt
       - name: Build
+        id: build
         run: scripts/simulator.sh build
       - name: Start the servers
         run: |
@@ -71,7 +72,7 @@ jobs:
       - name: iPhone 17
         run: scripts/simulator.sh test iphone-17 "iPhone 17" light large
       - name: iPhone SE, dark, large text
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: >-
           scripts/simulator.sh test iphone-se "iPhone SE (3rd generation)" dark accessibility-large
           TourTests/TourTests/testTour
