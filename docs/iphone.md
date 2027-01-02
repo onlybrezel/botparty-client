@@ -26,7 +26,7 @@ With a free Apple ID the app works for 7 days. Then install it again the same wa
 
 ## Connect
 
-1. Open your robot's page on another screen.
+1. Open your robot's page on another screen and create a connection code.
 2. Open the app, tap **Scan QR code** and point the iPhone at the code. You can also type in the connection code.
 3. Tap **Start**.
 
@@ -34,7 +34,9 @@ To use your own server, tap **Use another server**. Its address has to start wit
 
 ## Connect a board
 
-1. Put the sketch for your board on it. You find it in [examples/arduino](../examples/arduino).
+1. Wire the board and upload its sketch. It is the same as for Android phones:
+   [ESP32](android.md#connect-an-esp32-with-bluetooth) or
+   [Arduino with an HM-10](android.md#connect-an-arduino-with-bluetooth).
 2. Switch the board on and hold it close to the iPhone.
 3. In the app, tap **No board**, then **Find board**, and pick yours.
 

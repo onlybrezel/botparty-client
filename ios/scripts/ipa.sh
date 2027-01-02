@@ -21,6 +21,7 @@ if strings - "$app/BotParty Robot" | grep -iE "CoreBluetoothMock|SIMULATION_|tes
     echo "The app contains parts of the simulation" >&2
     exit 1
 fi
+xcrun strip -rSTx "$app/BotParty Robot" # names that only a debugger needs
 plutil -p "$app/Info.plist" | grep -E "Version|Identifier|MinimumOS"
 rm -rf build/Payload build/BotParty-Robot.ipa
 mkdir build/Payload
