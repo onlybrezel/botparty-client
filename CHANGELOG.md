@@ -1,9 +1,9 @@
 # Changelog
 
-## Unreleased
+## iPhone app 0.1.0
 
-- New: the app BotParty Robot for iPhone. It sends the camera and the microphone and drives a board over Bluetooth.
-  See [Your iPhone as a robot](docs/iphone.md).
+- New: an app that turns an iPhone into a robot, with its camera, its microphone and an Arduino or ESP32 on
+  Bluetooth.
 
 ## 0.4.0
 

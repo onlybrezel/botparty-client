@@ -36,7 +36,7 @@ A movement has to end by itself. The client stops the motors when no new command
 when the connection is lost and on an emergency stop. Only an emergency stop stays until the owner allows
 driving again.
 
-## The iPhone app
+## iPhone app
 
 The app is in `ios/` and behaves like the client for the Raspberry Pi. You need a Mac with Xcode 26.
 
