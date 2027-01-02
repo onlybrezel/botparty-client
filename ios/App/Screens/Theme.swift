@@ -15,6 +15,7 @@ enum Palette {
     static let onSecondary = color(0x4C22AD, 0xD5C7FF)
     static let accent = color(0xF59E0B, 0xF59E0B)
     static let danger = color(0xCF2431, 0xCF2F3B)
+    static let dangerText = color(0xCF2431, 0xF2727C)
     static let online = color(0x1C7F4B, 0x5FCF92)
     static let warning = color(0xA45A08, 0xF0B04A)
     static let link = color(0x5A2CC9, 0xBDA6FF)

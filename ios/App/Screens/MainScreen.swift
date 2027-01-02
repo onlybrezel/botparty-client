@@ -60,7 +60,7 @@ struct MainScreen: View {
     private var statusColor: Color {
         switch view.mood {
         case .asleep: Palette.quiet
-        case .stopped: Palette.danger
+        case .stopped: Palette.dangerText
         case .awake: Palette.online
         case .waking: Palette.warning
         }
