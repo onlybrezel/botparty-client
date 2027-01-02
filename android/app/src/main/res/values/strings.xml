@@ -1,0 +1,4 @@
+<!-- All other texts are in Texts.kt. -->
+<resources>
+    <string name="app_name" translatable="false">BotParty Robot</string>
+</resources>
