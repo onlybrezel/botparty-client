@@ -30,6 +30,8 @@ With a free Apple ID the app works for 7 days. Then install it again the same wa
 2. Open the app, tap **Scan QR code** and point the iPhone at the code. You can also type in the connection code.
 3. Tap **Start**.
 
+Each robot belongs to one device. An iPhone with a new code replaces the Raspberry Pi or phone that had the old one.
+
 To use your own server, tap **Use another server**. Its address has to start with `https://`.
 
 ## Connect a board
