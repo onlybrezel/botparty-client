@@ -74,6 +74,7 @@ android {
         // New versions of libraries must not break a build that was green before.
         disable += listOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion", "OldTargetApi")
         disable += "ChromeOsAbiSupport" // a laptop is no robot
+        disable += "ObsoleteSdkInt" // wants the icon in a folder that the build does not read
     }
 }
 

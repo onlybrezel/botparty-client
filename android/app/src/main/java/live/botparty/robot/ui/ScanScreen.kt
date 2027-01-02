@@ -4,10 +4,15 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,22 +79,22 @@ fun ScanScreen(camera: PhoneCamera, allowInsecure: Boolean, onFound: (Connection
             val corner = Offset((size.width - side) / 2, (size.height - side) / 2)
             drawRoundRect(Color.White, corner, Size(side, side), CornerRadius(20.dp.toPx()), Stroke(3.dp.toPx()))
         }
-        Box(Modifier.fillMaxSize().safeArea()) {
-            IconButton(
-                live.botparty.robot.R.drawable.ic_back, Texts.BACK, onBack,
-                Modifier.padding(8.dp), Color.White, Color(0x99000000),
+        IconButton(
+            live.botparty.robot.R.drawable.ic_back, Texts.BACK, onBack,
+            Modifier.safeArea().padding(8.dp), Color.White, Color(0x99000000),
+        )
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xB3000000))
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                .padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                if (other) Texts.SCAN_OTHER else Texts.SCAN_TEXT,
+                Modifier.widthIn(max = 420.dp),
+                color = Color.White,
+                align = TextAlign.Center,
             )
-            Column(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color(0xB3000000)).padding(16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(
-                    if (other) Texts.SCAN_OTHER else Texts.SCAN_TEXT,
-                    Modifier.widthIn(max = 420.dp),
-                    color = Color.White,
-                    align = TextAlign.Center,
-                )
-            }
         }
     }
 }

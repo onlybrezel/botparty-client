@@ -3,6 +3,9 @@ package live.botparty.robot
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import live.botparty.robot.board.BoardException
 import live.botparty.robot.board.BoardState
@@ -38,6 +41,14 @@ class BoardTest {
     }
 
     @Test
+    fun `opens the board only once when it is plugged in and looked for at the same time`() = runBlocking {
+        board.open()
+        List(5) { launch(Dispatchers.Default) { board.maintain() } }.joinAll()
+        assertEquals(1, arduino.opened)
+        assertEquals(listOf("stop"), arduino.lines)
+    }
+
+    @Test
     fun `nothing is opened while the robot is off`() = runBlocking {
         board.look()
         board.maintain()
@@ -49,7 +60,7 @@ class BoardTest {
     }
 
     @Test
-    fun `asks for permission once until the board is plugged in again`() = runBlocking {
+    fun `asks for permission only at the start because Android asks when a board is plugged in`() = runBlocking {
         arduino.allowed = false
         board.open()
         repeat(3) { board.maintain() }
@@ -59,7 +70,7 @@ class BoardTest {
         board.maintain()
         arduino.pluggedIn = true
         board.maintain()
-        assertEquals(2, arduino.asked)
+        assertEquals(1, arduino.asked)
         arduino.allowed = true
         board.maintain()
         assertEquals(BoardState.Ready("Arduino Uno"), board.state.value)

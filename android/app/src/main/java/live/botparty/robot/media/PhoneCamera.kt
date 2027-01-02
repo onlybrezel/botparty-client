@@ -62,8 +62,12 @@ class PhoneCamera(private val context: Context) {
     private var attempts = 0
     private val retry = Runnable { update() }
 
-    /** Front and rear camera, as far as the phone has them. */
-    val hasBoth: Boolean by lazy { find(true) != null && find(false) != null }
+    /** Front and rear camera. Nearly every phone has both, and asking Android can take a while. */
+    val hasBoth = MutableStateFlow(true)
+
+    init {
+        worker.post { hasBoth.value = find(true) != null && find(false) != null }
+    }
 
     fun useFront(front: Boolean) {
         wantedFront = front

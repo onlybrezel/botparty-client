@@ -4,7 +4,11 @@ import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -17,6 +21,14 @@ import livekit.org.webrtc.SurfaceViewRenderer
 /** What the camera sees. Draws nothing while the app is not on the screen. */
 @Composable
 fun CameraPreview(camera: PhoneCamera, mirror: Boolean, modifier: Modifier = Modifier, crop: Boolean = false) {
+    // Android holds back the first frame of the app until a picture like this is ready, up to a second.
+    var started by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        repeat(2) { withFrameNanos {} }
+        started = true
+    }
+    if (!started) return
+
     val context = LocalContext.current
     val renderer = remember {
         SurfaceViewRenderer(context).apply {

@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -51,6 +52,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import live.botparty.robot.Texts
 
@@ -69,8 +71,8 @@ fun Text(
 )
 
 @Composable
-fun Heading(text: String, modifier: Modifier = Modifier, style: TextStyle = Type.heading) =
-    Text(text, modifier.semantics { heading() }, style)
+fun Heading(text: String, modifier: Modifier = Modifier, style: TextStyle = Type.heading, maxLines: Int = Int.MAX_VALUE) =
+    Text(text, modifier.semantics { heading() }, style, maxLines = maxLines)
 
 @Composable
 fun Icon(@DrawableRes id: Int, color: Color, modifier: Modifier = Modifier, size: Dp = 24.dp) =
@@ -111,7 +113,13 @@ fun Button(
         contentAlignment = Alignment.Center,
     ) {
         val ink = if (!enabled) colors.quiet else if (kind == Kind.QUIET) colors.text else Color.White
-        Text(text, style = Type.strong, color = ink, align = TextAlign.Center)
+        // Stays on one line: large letters get as large as the button allows.
+        BasicText(
+            text,
+            style = Type.strong.copy(color = ink, textAlign = TextAlign.Center),
+            maxLines = 1,
+            autoSize = TextAutoSize.StepBased(minFontSize = 6.sp, maxFontSize = Type.strong.fontSize),
+        )
     }
 }
 

@@ -4,7 +4,6 @@ package live.botparty.robot
 object Texts {
     const val BACK = "Back"
     const val CANCEL = "Cancel"
-    const val CLOSE = "Close"
     const val OPEN_PHONE_SETTINGS = "Open phone settings"
 
     // First start and new connection code

@@ -6,3 +6,6 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.conscrypt.**
 -dontwarn org.openjsse.**
+
+# Mentioned by the WebRTC library in a function that is never called.
+-dontwarn livekit.org.jni_zero.JniZeroJni

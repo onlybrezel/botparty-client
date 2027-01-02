@@ -22,15 +22,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import live.botparty.robot.R
 import live.botparty.robot.RobotView
 import live.botparty.robot.Texts
@@ -55,6 +58,7 @@ class Actions(
 
 @Composable
 fun MainScreen(view: RobotView, camera: PhoneCamera, cameraAllowed: Boolean, actions: Actions) {
+    val bothCameras by camera.hasBoth.collectAsStateWithLifecycle()
     BoxWithConstraints(Modifier.fillMaxSize().background(colors.background).safeArea()) {
         val picture: @Composable (Modifier) -> Unit = { Picture(view, camera, cameraAllowed, actions, it) }
         val wide = maxWidth
@@ -63,8 +67,8 @@ fun MainScreen(view: RobotView, camera: PhoneCamera, cameraAllowed: Boolean, act
             Row(Modifier.fillMaxSize()) {
                 picture(Modifier.weight(1f).fillMaxHeight())
                 Column(Modifier.width((wide * 0.44f).coerceIn(280.dp, 380.dp)).fillMaxHeight()) {
-                    Header(view, actions)
-                    Panel(view, camera.hasBoth, actions, Modifier.weight(1f))
+                    Header(view, actions, lines = 1)
+                    Panel(view, bothCameras, actions, Modifier.weight(1f))
                     BottomBar(view, actions)
                 }
             }
@@ -72,7 +76,7 @@ fun MainScreen(view: RobotView, camera: PhoneCamera, cameraAllowed: Boolean, act
             Column(Modifier.fillMaxSize()) {
                 Header(view, actions)
                 picture(Modifier.weight(1f).fillMaxWidth())
-                Panel(view, camera.hasBoth, actions, Modifier.heightIn(max = tall * 0.46f))
+                Panel(view, bothCameras, actions, Modifier.heightIn(max = tall * 0.46f))
                 BottomBar(view, actions)
             }
         }
@@ -80,7 +84,7 @@ fun MainScreen(view: RobotView, camera: PhoneCamera, cameraAllowed: Boolean, act
 }
 
 @Composable
-private fun Header(view: RobotView, actions: Actions) {
+private fun Header(view: RobotView, actions: Actions, lines: Int = 2) {
     Row(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 8.dp),
         Arrangement.spacedBy(12.dp),
@@ -96,7 +100,7 @@ private fun Header(view: RobotView, actions: Actions) {
             Modifier.size(42.dp),
         )
         Column(Modifier.weight(1f)) {
-            Heading(view.settings.robotName.ifEmpty { Texts.YOUR_ROBOT })
+            Heading(view.settings.robotName.ifEmpty { Texts.YOUR_ROBOT }, maxLines = lines)
             Text(
                 statusLine(view),
                 Modifier.semantics { liveRegion = LiveRegionMode.Polite },
@@ -180,29 +184,43 @@ private fun Panel(view: RobotView, bothCameras: Boolean, actions: Actions, modif
                 },
             )
         }
-        Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(10.dp)) {
-            if (bothCameras) {
-                val front = view.settings.frontCamera
-                Tile(
-                    R.drawable.ic_switch_camera,
-                    if (front) Texts.FRONT_CAMERA else Texts.REAR_CAMERA,
-                    Modifier.weight(1f).clickable(
-                        onClickLabel = if (front) Texts.USE_REAR_CAMERA else Texts.USE_FRONT_CAMERA,
-                        role = Role.Button,
-                        onClick = actions.switchCamera,
-                    ),
-                    active = false,
-                )
-            }
-            val microphone = view.settings.microphone
+        val microphone = view.settings.microphone
+        val front = view.settings.frontCamera
+        val camera: @Composable (Modifier) -> Unit = {
+            Tile(
+                R.drawable.ic_switch_camera,
+                if (front) Texts.FRONT_CAMERA else Texts.REAR_CAMERA,
+                it.clickable(
+                    onClickLabel = if (front) Texts.USE_REAR_CAMERA else Texts.USE_FRONT_CAMERA,
+                    role = Role.Button,
+                    onClick = actions.switchCamera,
+                ),
+                active = false,
+            )
+        }
+        Tiles(camera.takeIf { bothCameras }) {
             Tile(
                 if (microphone) R.drawable.ic_mic else R.drawable.ic_mic_off,
                 if (microphone) Texts.MICROPHONE_ON else Texts.MICROPHONE_OFF,
-                Modifier.weight(1f).toggleable(microphone, role = Role.Switch, onValueChange = actions.microphone),
+                it.toggleable(microphone, role = Role.Switch, onValueChange = actions.microphone),
                 active = microphone,
             )
         }
         BoardRow(view.board, actions.board)
+    }
+}
+
+/** Side by side, or below each other when the letters are large. */
+@Composable
+private fun Tiles(first: (@Composable (Modifier) -> Unit)?, second: @Composable (Modifier) -> Unit) {
+    if (LocalDensity.current.fontScale > 1.5f) {
+        first?.invoke(Modifier.fillMaxWidth())
+        second(Modifier.fillMaxWidth())
+    } else {
+        Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(10.dp)) {
+            first?.invoke(Modifier.weight(1f).fillMaxHeight())
+            second(Modifier.weight(1f).fillMaxHeight())
+        }
     }
 }
 
@@ -213,7 +231,6 @@ private fun Tile(@DrawableRes icon: Int, label: String, modifier: Modifier, acti
             .clip(Corner)
             .then(modifier)
             .background(if (active) colors.secondary else colors.card)
-            .fillMaxHeight()
             .padding(12.dp),
         Arrangement.spacedBy(6.dp),
     ) {

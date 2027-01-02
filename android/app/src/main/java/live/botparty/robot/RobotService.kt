@@ -25,6 +25,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import live.botparty.robot.net.RobotLog
@@ -92,7 +93,7 @@ class RobotService : Service() {
             }
             // The microphone was switched on or off.
             launch {
-                robot.view.map { it.settings.microphone }.distinctUntilChanged().collect {
+                robot.view.map { it.settings.microphone }.distinctUntilChanged().drop(1).collect {
                     runCatching { goForeground() }.onFailure { RobotLog.warn("The microphone may not be used now") }
                 }
             }

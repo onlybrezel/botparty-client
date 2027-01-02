@@ -10,6 +10,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -81,12 +82,13 @@ class SerialBoard(
     // Held while writing. A stop first ends the permits and then takes the lock, so nothing
     // can be written after it that was sent before it.
     private val lock = ReentrantLock()
+    private val maintaining = Mutex()
     private var port: SerialPort? = null
     private var ready = false
     private var closed = true
     private var connected: String? = null
     private var wireless = false
-    private var asked: String? = null
+    private var mayAsk = false
     private var failed: String? = null
     private var nextTry = 0L
 
@@ -99,11 +101,21 @@ class SerialBoard(
 
     override fun open() = lock.withLock {
         closed = false
-        asked = null
+        mayAsk = true
         failed = null
     }
 
     override suspend fun maintain() {
+        // Also called when something is plugged in. Two at a time would open the board twice.
+        if (!maintaining.tryLock()) return
+        try {
+            check()
+        } finally {
+            maintaining.unlock()
+        }
+    }
+
+    private suspend fun check() {
         val device = devices.first()
         if (lock.withLock { port != null && connected != device?.let(::key) }) {
             // Another board takes over, or this one was unplugged.
@@ -111,18 +123,17 @@ class SerialBoard(
             lost("The board was unplugged")
         }
         if (lock.withLock { port != null || closed }) return
+        // Android itself asks when a board is plugged in later, and two questions are one too many.
+        val ask = mayAsk
+        mayAsk = false
         when {
             device == null -> {
-                asked = null
                 failed = null
                 state.value = BoardState.None
             }
             !device.allowed -> {
                 state.value = BoardState.NeedsPermission(device.name)
-                if (asked != device.id) {
-                    asked = device.id
-                    device.requestPermission()
-                }
+                if (ask) device.requestPermission()
             }
             failed == device.id && now() < nextTry -> Unit
             else -> connect(device)

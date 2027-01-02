@@ -78,7 +78,7 @@ fun SetupScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (onBack != null) TopBar(Texts.NEW_CODE_TITLE, onBack)
-        Column(Modifier.widthIn(max = 480.dp).padding(horizontal = 20.dp, vertical = if (onBack == null) 28.dp else 8.dp)) {
+        Column(Modifier.widthIn(max = 560.dp).padding(horizontal = 20.dp, vertical = if (onBack == null) 28.dp else 8.dp)) {
             if (onBack == null) {
                 Face(Mood.AWAKE, Modifier.size(84.dp))
                 Spacer(Modifier.height(16.dp))

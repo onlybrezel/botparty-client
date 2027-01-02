@@ -3,7 +3,6 @@ package live.botparty.robot.board
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import com.hoho.android.usbserial.driver.UsbSerialDriver
@@ -89,9 +88,6 @@ class UsbBoards(private val context: Context) : SerialDevices {
     companion object {
         const val PERMISSION = "live.botparty.robot.USB_PERMISSION"
         private const val WRITE_TIMEOUT = 500
-
-        fun isSerial(device: UsbDevice): Boolean =
-            device.deviceClass == UsbConstants.USB_CLASS_COMM || UsbSerialProber.getDefaultProber().probeDevice(device) != null
     }
 }
 
