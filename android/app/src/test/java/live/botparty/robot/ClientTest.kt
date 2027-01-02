@@ -2,6 +2,7 @@ package live.botparty.robot
 
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -180,6 +181,25 @@ class ClientTest {
     }
 
     @Test
+    fun `a release that still waits does not release a later emergency stop`() = scenario {
+        client.emergencyStop()
+        until { arduino.lines.size == 2 }
+        arduino.hold = CountDownLatch(1)
+        arduino.arriving = null
+        send(actions("reset_safety", "reset_safety"))
+        until { arduino.arriving == "stop" }
+        client.emergencyStop()
+        arduino.hold!!.countDown()
+        until { arduino.lines.size >= 4 } // the stops of both releases
+        delay(100)
+        assertEquals("emergency_stopped", command("forward"))
+
+        send(actions("reset_safety"))
+        until { !stopped }
+        assertEquals("ACK", command("forward"))
+    }
+
+    @Test
     fun `the motors stop when the connection is lost`() = scenario {
         command("forward")
         drop()
@@ -310,9 +330,9 @@ class ClientTest {
     fun `the choice of the website reaches the camera`() = scenario {
         send(actions(stream = """{"targetBitrateKbps":500,"pictures":{"front":"SMOOTH"},"efficiencyMode":false}"""))
         until { media.events.lastOrNull() is StreamPolicy && (media.events.last() as StreamPolicy).bitrateLimit == 500 }
+        until { telemetry().flag("livekitConnected") == true }
         val cameras = telemetry()["cameras"] as JsonArray
         assertEquals("front", (cameras.single() as JsonObject).text("id"))
-        assertTrue(telemetry().flag("livekitConnected") == true)
     }
 
     @Test

@@ -228,20 +228,25 @@ class BotPartyClient:
                 self._seen_action_ids.append(action.id)
                 actions.append(action)
         if payload.stream is not None or actions:
-            run_in_background(self._run_actions(payload.stream, actions), "Dashboard action")
+            run_in_background(
+                self._run_actions(payload.stream, actions, self.control.emergency_count),
+                "Dashboard action",
+            )
 
-    async def _run_actions(self, stream: StreamPolicy | None, actions: list[RemoteAction]) -> None:
+    async def _run_actions(
+        self, stream: StreamPolicy | None, actions: list[RemoteAction], emergencies: int
+    ) -> None:
         async with self._action_lock:
             for action in actions:
                 logger.info("Dashboard action: %s", action.type)
                 try:
-                    await self._run_action(action)
+                    await self._run_action(action, emergencies)
                 except Exception as exc:
                     logger.warning("Dashboard action %s failed: %s", action.type, exc)
             if stream is not None:
                 self._apply_stream_policy(stream)
 
-    async def _run_action(self, action: RemoteAction) -> None:
+    async def _run_action(self, action: RemoteAction, emergencies: int) -> None:
         if action.type == "restart_video":
             self.media.restart()
         elif action.type == "restart_control":
@@ -249,7 +254,8 @@ class BotPartyClient:
         elif action.type == "restart_chat":
             await asyncio.to_thread(self.control.restart_speech)
         elif action.type == "reset_safety":
-            await self.control.reset_emergency_stop()
+            # A release that had to wait must not release a later stop.
+            await self.control.reset_emergency_stop(emergencies)
         elif action.type == "set_log_stream":
             self.log_stream.enable(action.duration_sec or DEFAULT_LOG_STREAM_SEC)
         else:

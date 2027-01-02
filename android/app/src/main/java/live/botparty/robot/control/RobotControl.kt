@@ -175,9 +175,8 @@ class RobotControl(
         board.maintain()
     }
 
-    /** Only for the owner, by the website. */
-    suspend fun releaseEmergencyStop() {
-        val seen = safety.emergencies
+    /** Only for the owner, by the website. Releases nothing that was pressed after [seen] stops. */
+    suspend fun releaseEmergencyStop(seen: Int) {
         check(stop()) { "the motors did not confirm the stop" }
         check(safety.release(seen)) { "the emergency stop was pressed again" }
         RobotLog.info("Emergency stop released")
