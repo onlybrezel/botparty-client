@@ -36,6 +36,26 @@ A movement has to end by itself. The client stops the motors when no new command
 when the connection is lost and on an emergency stop. Only an emergency stop stays until the owner allows
 driving again.
 
+## The iPhone app
+
+The app is in `ios/` and behaves like the client for the Raspberry Pi. You need a Mac with Xcode 26.
+
+| Folder | Job |
+| --- | --- |
+| `RobotKit/` | connection, commands, safety and all texts, without anything from iOS |
+| `App/Sources/` | camera, video, Bluetooth, keychain |
+| `App/Screens/` | what people see |
+| `App/Simulation/` | a test picture and boards in software, only in the app for the simulator |
+| `Tests/` | tests for the simulator and a small BotParty server for them |
+
+`project.yml` describes the Xcode project. `sh scripts/get-xcodegen.sh` makes it. Then open
+`BotPartyRobot.xcodeproj` and run `RobotSimulation` in the simulator or `BotPartyRobot` on an iPhone.
+
+`swift test --package-path RobotKit` also works on Linux, in the container `swift:6.3`. Every pull request that
+changes `ios/` runs all tests on GitHub, keeps screenshots, and builds `BotParty-Robot.ipa` without a signature.
+
+`LineWriter` in `Board.swift` decides what goes to the board next. A stop overtakes everything that waits.
+
 ## On the robot
 
 | Path | Content |

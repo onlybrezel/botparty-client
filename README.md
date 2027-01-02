@@ -24,6 +24,10 @@ Enter wherever the suggestion fits. At the end it says "Your robot is online."
 
 [Build your first robot](docs/first-robot.md) shows the wiring and every step.
 
+## Or use an iPhone
+
+An iPhone can be the robot too, with a board on Bluetooth for the motors. See [Your iPhone as a robot](docs/iphone.md).
+
 ## Everyday use
 
 The robot starts by itself when it is switched on.

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- New: the app BotParty Robot for iPhone. It sends the camera and the microphone and drives a board over Bluetooth.
+  See [Your iPhone as a robot](docs/iphone.md).
+
 ## 0.4.0
 
 - The website can choose the picture of each camera (Smooth, Balanced, Sharp or Data saver) and whether all
