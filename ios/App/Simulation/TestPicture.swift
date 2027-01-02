@@ -166,6 +166,9 @@ final class TestPicture: PictureSource, @unchecked Sendable {
     }
 }
 
+private let previewContext = CIContext()
+private let previewQueue = DispatchQueue(label: "live.botparty.robot.testpreview", qos: .utility)
+
 /// Shows the test picture where the camera would be.
 final class TestPreview: UIView {
     private let source: TestPicture?
@@ -190,14 +193,11 @@ final class TestPreview: UIView {
         }
     }
 
-    private static let context = CIContext()
-    private static let painter = DispatchQueue(label: "live.botparty.robot.testpreview", qos: .utility)
-
     /// Small and not on the main thread, because the Mac of the tests draws without a graphics chip.
     private func show() {
         guard let (pixels, turn) = source?.latest else { return }
         let shot = Shot(pixels: pixels, time: 0, turn: turn)
-        Self.painter.async { [weak self] in
+        previewQueue.async { [weak self] in
             let side: CGImagePropertyOrientation = switch shot.turn {
             case 90: .right
             case 180: .down
@@ -206,7 +206,7 @@ final class TestPreview: UIView {
             }
             let image = CIImage(cvPixelBuffer: shot.pixels).oriented(side)
                 .transformed(by: CGAffineTransform(scaleX: 0.5, y: 0.5))
-            let picture = Self.context.createCGImage(image, from: image.extent)
+            let picture = previewContext.createCGImage(image, from: image.extent)
             DispatchQueue.main.async { self?.layer.contents = picture }
         }
     }
