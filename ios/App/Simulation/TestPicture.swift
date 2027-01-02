@@ -185,22 +185,29 @@ final class TestPreview: UIView {
         timer?.invalidate()
         timer = nil
         guard window != nil else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.show() }
         }
     }
 
     private static let context = CIContext()
+    private static let painter = DispatchQueue(label: "live.botparty.robot.testpreview", qos: .utility)
 
+    /// Small and not on the main thread, because the Mac of the tests draws without a graphics chip.
     private func show() {
         guard let (pixels, turn) = source?.latest else { return }
-        let side: CGImagePropertyOrientation = switch turn {
-        case 90: .right
-        case 180: .down
-        case 270: .left
-        default: .up
+        let shot = Shot(pixels: pixels, time: 0, turn: turn)
+        Self.painter.async { [weak self] in
+            let side: CGImagePropertyOrientation = switch shot.turn {
+            case 90: .right
+            case 180: .down
+            case 270: .left
+            default: .up
+            }
+            let image = CIImage(cvPixelBuffer: shot.pixels).oriented(side)
+                .transformed(by: CGAffineTransform(scaleX: 0.5, y: 0.5))
+            let picture = Self.context.createCGImage(image, from: image.extent)
+            DispatchQueue.main.async { self?.layer.contents = picture }
         }
-        let image = CIImage(cvPixelBuffer: pixels).oriented(side)
-        layer.contents = Self.context.createCGImage(image, from: image.extent)
     }
 }
