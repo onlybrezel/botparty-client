@@ -330,9 +330,9 @@ class ClientTest {
     fun `the choice of the website reaches the camera`() = scenario {
         send(actions(stream = """{"targetBitrateKbps":500,"pictures":{"front":"SMOOTH"},"efficiencyMode":false}"""))
         until { media.events.lastOrNull() is StreamPolicy && (media.events.last() as StreamPolicy).bitrateLimit == 500 }
+        until { telemetry().flag("livekitConnected") == true }
         val cameras = telemetry()["cameras"] as JsonArray
         assertEquals("front", (cameras.single() as JsonObject).text("id"))
-        assertTrue(telemetry().flag("livekitConnected") == true)
     }
 
     @Test
