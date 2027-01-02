@@ -173,7 +173,7 @@ final class ProtocolTests: XCTestCase {
     func testCommandNames() {
         XCTAssertEqual(canonicalCommand(" Turn - Left "), "turn_left")
         XCTAssertEqual(["F", "back", "R", "s"].map(canonicalCommand), ["forward", "backward", "right", "stop"])
-        for name in ["forward", "B", "turn_left", "arm-up", "Spin fast", "go"] { XCTAssertTrue(isMovement(name), name) }
+        for name in ["forward", "B", "turn_left", "arm-up", "Spin fast", "go", "-forward", "left -"] { XCTAssertTrue(isMovement(name), name) }
         for name in ["horn", "lights", "speed", "stop", "leftover", "upload"] { XCTAssertFalse(isMovement(name), name) }
         for name in ["say", "tts:mute", "mute_tts", "tts.volume", "say:hello"] { XCTAssertTrue(isSpeech(name), name) }
         XCTAssertFalse(isSpeech("sayonara"))

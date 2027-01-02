@@ -14,8 +14,12 @@ private let movements: Set<Substring> = [
 ]
 
 func canonicalCommand(_ command: String) -> String {
-    let name = command.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        .split { $0.isWhitespace || $0 == "-" }.joined(separator: "_")
+    var name = "", gap = false
+    for character in trimmed(command).lowercased() {
+        let separates = isSpace(character) || character == "-"
+        if separates, !gap { name += "_" } else if !separates { name.append(character) }
+        gap = separates
+    }
     return aliases[name] ?? name
 }
 
@@ -26,7 +30,7 @@ func isMovement(_ command: String) -> Bool {
 
 /// Commands for a robot that talks. The phone does not, and the board must not see them as its own.
 func isSpeech(_ command: String) -> Bool {
-    let name = command.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let name = trimmed(command).lowercased()
     return ["say", "speak", "tts"].contains(name) || name.hasSuffix("_tts")
         || ["tts:", "tts.", "tts_", "say:", "speak:"].contains { name.hasPrefix($0) }
 }
@@ -51,6 +55,12 @@ private func lineText(_ value: JSON) -> String {
     default: text = pythonStyle(value)
     }
     return text.split(whereSeparator: isSpace).joined(separator: " ") // one command is always one line
+}
+
+private func trimmed(_ text: String) -> Substring {
+    var rest = text.drop(while: isSpace)
+    while let last = rest.last, isSpace(last) { rest.removeLast() }
+    return rest
 }
 
 /// Python counts four old control characters as spaces too.
