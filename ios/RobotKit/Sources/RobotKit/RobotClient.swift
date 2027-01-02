@@ -226,14 +226,14 @@ public struct RobotParts: Sendable {
 
     // MARK: Actions from the dashboard
 
-    private func run(_ action: RemoteAction) async {
+    private func run(_ action: RemoteAction, emergencies: Int) async {
         RobotLog.info("Dashboard action: \(action.type)")
         switch action.type {
         case "restart_video": parts.media.restart()
         case "restart_control": await control.restartBoard()
         case "reset_safety":
             do {
-                try await control.releaseEmergencyStop()
+                try await control.releaseEmergencyStop(seen: emergencies)
                 parts.keepEmergency(false)
             } catch {
                 RobotLog.warn("The emergency stop stays: \(error)")
@@ -325,9 +325,10 @@ extension RobotClient: GatewayHandler {
         let policy = data["stream"].map(StreamPolicy.init)
         if policy == nil, new.isEmpty { return }
         let earlier = actions
+        let emergencies = control.safety.emergencies // a release that waits must not release a later stop
         actions = Task {
             await earlier?.value
-            for action in new where !stopping { await run(action) }
+            for action in new where !stopping { await run(action, emergencies: emergencies) }
             if let policy { parts.media.setPolicy(policy) }
         }
     }

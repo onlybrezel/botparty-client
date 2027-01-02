@@ -141,7 +141,7 @@ final class SafetyTests: XCTestCase {
         await check(command("forward"), "NACK emergency_stopped")
         await control.restartBoard()
         await check(command("forward"), "NACK emergency_stopped")
-        try await control.releaseEmergencyStop()
+        try await control.releaseEmergencyStop(seen: control.safety.emergencies)
         await check(command("forward"), "ACK")
         XCTAssertEqual(emergencies, [true, false])
     }
@@ -150,7 +150,7 @@ final class SafetyTests: XCTestCase {
         start()
         control.emergencyStop()
         await pause(0.05)
-        let release = Task { try await control.releaseEmergencyStop() }
+        let release = Task { try await control.releaseEmergencyStop(seen: control.safety.emergencies) }
         await Task.yield()
         control.emergencyStop()
         _ = await release.result
@@ -241,7 +241,7 @@ final class SafetyTests: XCTestCase {
             await check(command("left"), "NACK emergency_stopped")
             XCTAssertFalse(board.lines.dropFirst(lines).contains { $0 != "stop" })
             await until { board.lines.last == "stop" }
-            await until { (try? await control.releaseEmergencyStop()) != nil }
+            await until { (try? await control.releaseEmergencyStop(seen: control.safety.emergencies)) != nil }
         }
         await until { self.answers.count == self.count }
     }

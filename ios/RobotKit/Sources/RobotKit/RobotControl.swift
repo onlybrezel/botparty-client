@@ -193,9 +193,8 @@ struct ControlError: Error, CustomStringConvertible {
         if stopFailed { _ = await stop() }
     }
 
-    /// Only for the owner, by the website.
-    func releaseEmergencyStop() async throws {
-        let seen = safety.emergencies
+    /// Only for the owner, by the website. Releases nothing that was pressed after `seen` stops.
+    func releaseEmergencyStop(seen: Int) async throws {
         guard await stop() else { throw ControlError(description: "the motors did not confirm the stop") }
         guard safety.release(seen: seen) else {
             throw ControlError(description: "the emergency stop was pressed again")

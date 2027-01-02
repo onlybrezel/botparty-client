@@ -96,6 +96,25 @@ import XCTest
         await client.shutdown()
     }
 
+    func testAReleaseThatStillWaitsDoesNotReleaseALaterEmergencyStop() async {
+        start()
+        await online()
+        client.emergencyStop()
+        releaseAndPressAgain()
+        await until { self.server.telemetry?["emergencyStopped"] == true }
+        await pause(0.1)
+        await check(server.command("forward"), "NACK emergency_stopped")
+        server.sendActions("reset_safety")
+        await until { !self.client.control.safety.emergency }
+        await client.shutdown()
+    }
+
+    /// Both before the robot gets round to the release.
+    @RobotActor private func releaseAndPressAgain() {
+        client.onActions(FakeServer.actions(["reset_safety", "reset_safety"]))
+        client.onEmergencyStop()
+    }
+
     func testAnEmergencyStopSurvivesAReconnectAndANormalStopDoesNot() async {
         start()
         await online()
