@@ -50,14 +50,21 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - phone: iPhone 17
+          - part: tour
+            phone: iPhone 17
             look: light large
-          - phone: iPhone SE (3rd generation)
+            tests: TourTests/TourTests BluetoothTests
+          - part: drive
+            phone: iPhone 17
+            look: light large
+            tests: TourTests/DriveTests
+          - part: small-dark
+            phone: iPhone SE (3rd generation)
             look: dark accessibility-large
             tests: TourTests/TourTests/testTour
-    name: ${{ matrix.phone }}
+    name: simulator (${{ matrix.part }})
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -83,7 +90,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: ${{ matrix.phone }}
+          name: simulator-${{ matrix.part }}
           path: |
             ios/build/results
             ios/build/viewer

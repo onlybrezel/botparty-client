@@ -1,0 +1,96 @@
+import XCTest
+
+/// The app in the simulator and what its tests need.
+class AppTest: XCTestCase {
+    let app = XCUIApplication()
+    let website = Website()
+    private var count = 0
+
+    override func setUp() {
+        continueAfterFailure = true
+        website.call("reset")
+        app.launchEnvironment = ["SIMULATION_SERVER": Website.address, "SIMULATION_RESET": "1"]
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    override func tearDown() {
+        XCUIDevice.shared.orientation = .portrait
+        app.terminate()
+        website.call("reset")
+    }
+
+    // MARK: Tools
+
+    func picture(_ name: String) {
+        count += 1
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = String(format: "%02d-%@", count, name)
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    func note(_ name: String, _ value: Any) {
+        let attachment = XCTAttachment(string: "\(value)")
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        print("NOTE \(name): \(value)")
+    }
+
+    func wait(
+        _ what: String, _ seconds: Double = 20, line: UInt = #line, _ condition: () -> Bool
+    ) {
+        let end = Date().addingTimeInterval(seconds)
+        while !condition() {
+            if Date() > end { return XCTFail("timeout: \(what)", line: line) }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+    }
+
+    func text(_ text: String) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    func see(_ label: String, _ seconds: Double = 20, line: UInt = #line) {
+        XCTAssertTrue(text(label).waitForExistence(timeout: seconds), "missing: \(label)", line: line)
+    }
+
+    func gone(_ label: String, _ seconds: Double = 20, line: UInt = #line) {
+        wait("still there: \(label)", seconds, line: line) { !text(label).exists }
+    }
+
+    /// Scrolls until the button can be reached, as a person would.
+    func tap(_ label: String, line: UInt = #line) {
+        let button = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
+        guard button.waitForExistence(timeout: 20) else { return XCTFail("no button: \(label)", line: line) }
+        for _ in 0 ..< 6 where !button.isHittable {
+            (app.scrollViews.allElementsBoundByIndex.last ?? app).swipeUp(velocity: .slow)
+        }
+        button.tap()
+    }
+
+    func type(_ text: String, into label: String) {
+        let field = app.textFields[label]
+        XCTAssertTrue(field.waitForExistence(timeout: 20), label)
+        field.tap()
+        field.typeText(text)
+    }
+
+    /// Without the setup screens, for the tests that are about something else.
+    func connected(board: Bool = true) {
+        app.launchEnvironment["SIMULATION_LINK"] =
+            "botparty-robot://connect?server=\(Website.address.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)"
+            + "&code=0123abcd-simulated-code"
+        if board { app.launchEnvironment["SIMULATION_BOARD"] = "Robot car" }
+        app.launch()
+        see("Connect this phone to a robot?")
+        app.alerts.buttons["Connect"].tap()
+        see("Rover")
+    }
+
+    func start() {
+        tap("Start")
+        see("Online")
+        wait("server has the robot") { website.online }
+    }
+}
