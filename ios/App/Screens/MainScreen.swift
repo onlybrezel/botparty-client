@@ -234,13 +234,12 @@ struct BottomBar: View {
             if robot.view.running {
                 let stopped = robot.view.client.emergency
                 Button { Task { await robot.stop() } } label: { Text(Texts.switchOff).frame(maxHeight: .infinity) }
-                    .bigButton(.quiet, height: 60)
+                    .bigButton(.quiet, height: 60, wide: false)
                 Button(action: robot.emergencyStop) {
                     Text(stopped ? Texts.stopped : Texts.emergencyStop).frame(maxHeight: .infinity)
                 }
                 .bigButton(.danger, height: 60)
                 .disabled(stopped)
-                .layoutPriority(1)
             } else if let start {
                 Button(Texts.start, action: start).bigButton(height: 60)
             }

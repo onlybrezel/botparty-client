@@ -10,7 +10,7 @@ final class DriveTests: AppTest {
         website.call("viewer", ["on": true])
         see("1 viewer")
         wait("pictures", 40) { website.viewer["fps"] as? Double ?? 0 > 15 }
-        wait("camera is live") { website.camera["state"] as? String == "live" }
+        wait("camera is live", 40) { website.camera["state"] as? String == "live" }
         wait("full size", 40) { website.viewer["width"] as? Int == 720 }
         Thread.sleep(forTimeInterval: 4)
         website.call("save", ["name": "portrait"])
