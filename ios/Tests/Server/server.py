@@ -255,14 +255,12 @@ class Website:
             case "save":
                 self.viewer.save(body["name"])
             case "disconnect":
-                if self.socket is not None:
-                    await self.socket.close()
+                await self.hang_up()
             case "forget-lines":
                 self.lines.clear()
             case "withdraw":
                 self.code = self.login = "withdrawn"
-                if self.socket is not None:
-                    await self.socket.close()
+                await self.hang_up()
         return web.json_response(self.state())
 
     def state(self) -> dict[str, Any]:
@@ -275,6 +273,11 @@ class Website:
             "logs": self.logs,
             "viewer": self.viewer.report(),
         }
+
+    async def hang_up(self) -> None:
+        socket, self.socket = self.socket, None
+        if socket is not None:
+            await socket.close()
 
     async def actions(self, actions: list[dict[str, Any]]) -> None:
         data = {"robotId": ROBOT_ID, "stream": self.stream, "actions": actions}
