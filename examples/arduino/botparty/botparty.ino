@@ -10,10 +10,19 @@
 //   horn          any button you add on the website sends its command name
 //
 // While a button is held, the command repeats about twice a second.
+//
+// Without a cable, with an HM-10 Bluetooth module and the phone app:
+//   HM-10 VCC to 5V, GND to GND, TXD to pin 0, STATE to pin 2
+//   RXD to pin 1 through two resistors, because it only takes 3.3 V:
+//     pin 1 -- 1k -- RXD -- 2k -- GND
+//   Set BAUD to 9600 and BLUETOOTH_STATE to 2 below.
+//   Unplug the module from pins 0 and 1 while you upload.
 
 const int LEFT_FORWARD = 7, LEFT_BACKWARD = 8, LEFT_SPEED = 5;     // IN1, IN2, ENA
 const int RIGHT_FORWARD = 9, RIGHT_BACKWARD = 10, RIGHT_SPEED = 6; // IN3, IN4, ENB
 const unsigned long STOP_AFTER_MS = 1000; // stop by itself without a new command
+const long BAUD = 115200;
+const int BLUETOOTH_STATE = -1; // pin at STATE of an HM-10, -1 without one
 
 int speedPercent = 70;
 unsigned long lastMove = 0;
@@ -51,7 +60,7 @@ void setup() {
     pinMode(pin, OUTPUT);
   }
   motors(0, 0);
-  Serial.begin(115200);
+  Serial.begin(BAUD);
   Serial.setTimeout(50);
 }
 
@@ -62,4 +71,6 @@ void loop() {
     run(line);
   }
   if (millis() - lastMove > STOP_AFTER_MS) motors(0, 0);
+  // STATE is low as soon as the phone is gone.
+  if (BLUETOOTH_STATE >= 0 && !digitalRead(BLUETOOTH_STATE)) motors(0, 0);
 }
