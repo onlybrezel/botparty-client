@@ -65,10 +65,11 @@ final class DriveTests: AppTest {
         connected()
         start()
         see("Ready to drive")
+        let stopped = ["Robot car: forward", "Robot car: stop"][...]
 
         // No new command for a second.
         XCTAssertEqual(website.press("forward"), "ACK")
-        wait("stop after a second", 5) { website.lines.last == "Robot car: stop" }
+        wait("stop after a second", 5) { website.lines.suffix(2) == stopped }
 
         // The website presses the emergency stop, then the connection breaks.
         website.call("emergency")
@@ -80,7 +81,7 @@ final class DriveTests: AppTest {
         wait("released") { website.press("forward") == "ACK" }
 
         website.call("disconnect")
-        wait("stop without a server", 5) { website.lines.last == "Robot car: stop" }
+        wait("stop without a server", 5) { website.lines.suffix(2) == stopped }
         wait("back online") { website.online }
 
         website.phone(["call": true])
