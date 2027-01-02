@@ -53,11 +53,12 @@ print(max(found, key=lambda r: [int(n) for n in r["version"].split(".")])["ident
         -destination "id=$phone" -derivedDataPath build/simulator -clonedSourcePackagesDirPath build/packages \
         -resultBundlePath "$bundle" -parallel-testing-enabled NO \
         -test-timeouts-enabled YES -maximum-test-execution-time-allowance 360 ${only[@]+"${only[@]}"} \
-        > "build/$name.log" 2>&1 || status=$?
+        2>&1 | tee "build/$name.log" \
+        | { grep --line-buffered -E "^Test [Cc]ase .*(passed|failed)|error:|^NOTE|Executed|Fatal error" || true; } \
+        || status=$?
     kill -INT "$recorder" 2> /dev/null || true
     for _ in $(seq 20); do kill -0 "$recorder" 2> /dev/null && sleep 1; done # until the file is complete
     kill -KILL "$recorder" 2> /dev/null || true
-    grep -E "^Test [Cc]ase .*(passed|failed)|error:|^NOTE|Executed|Fatal error" "build/$name.log" | sort -u | head -80 || true
     [ "$status" = 0 ] || tail -5 "build/$name.log"
     mkdir -p "$results/$name"
     xcrun xcresulttool export attachments --path "$bundle" --output-path "$results/$name" > /dev/null || true
