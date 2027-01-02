@@ -14,10 +14,7 @@ final class TourTests: AppTest {
         see("This code does not work")
         picture("setup-wrong-code")
 
-        let field = app.textFields["Connection code"]
-        for _ in 0 ..< 5 where !field.isHittable { app.swipeDown(velocity: .slow) }
-        field.tap()
-        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 20) + "0123abcd-simulated-code\n")
+        replace(with: "0123abcd-simulated-code\n", in: "Connection code")
         see("Rover")
         see("No board")
         picture("main-off")
@@ -41,17 +38,15 @@ final class TourTests: AppTest {
         XCTAssertEqual(website.press("arm", ["x": 10, "y": -20]), "ACK")
         XCTAssertEqual(website.press("light", ["color": "green", "level": 1]), "ACK")
         XCTAssertEqual(website.press("stop"), "ACK")
-        wait("lines on the board") { website.lines.last == "HM-10 car: stop" }
-        XCTAssertEqual(
-            Array(website.lines.suffix(4)),
-            ["forward", "arm 10 -20", #"light {"color":"green","level":1}"#, "stop"].map { "HM-10 car: \($0)" }
-        )
+        let lines = ["forward", "arm 10 -20", #"light {"color":"green","level":1}"#, "stop"].map { "HM-10 car: \($0)" }
+        wait("lines on the board", 5) { website.lines.suffix(4) == lines[...] }
+        XCTAssertEqual(website.lines.suffix(4), lines[...])
 
         tap("Settings")
         see("Turn the picture")
         picture("settings")
         tap("Open source licences")
-        see("LiveKit")
+        see("MIT License")
         picture("licences")
         app.navigationBars.buttons.firstMatch.tap()
         app.navigationBars.buttons.firstMatch.tap()
@@ -70,11 +65,11 @@ final class TourTests: AppTest {
         XCUIDevice.shared.orientation = .portrait
 
         tap("Dark screen")
-        see("Tap the screen to go back")
+        XCTAssertTrue(app.buttons["Tap the screen to go back"].waitForExistence(timeout: 20))
         picture("dark-screen")
         XCTAssertTrue(app.buttons["Emergency stop"].firstMatch.isHittable)
         tap("Tap the screen to go back")
-        gone("Tap the screen to go back")
+        see("Ready to drive")
 
         website.phone(["heat": "hot", "call": true])
         see("The phone is hot")

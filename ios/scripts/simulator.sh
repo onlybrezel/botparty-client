@@ -2,8 +2,9 @@
 # Runs the tests in the simulator, with a real LiveKit server and a small BotParty server on this Mac.
 # Screenshots, the recording and what a viewer saw end up in build/results.
 #
+#   scripts/simulator.sh phone <phone> <light|dark> <text size>
 #   scripts/simulator.sh build
-#   scripts/simulator.sh test <phone> <light|dark> <text size> [tests]
+#   scripts/simulator.sh test [tests]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 results=build/results
@@ -23,17 +24,23 @@ build() {
     cp BotPartyRobot.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved build/
 }
 
-run() {
+# The first start of a phone takes minutes. It goes on while the app is built.
+phone() {
     type=$1 look=$2 size=$3
-    shift 3
-    name=phone
     runtime=$(xcrun simctl list runtimes -j | python3 -c '
 import json, sys
 found = [r for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and r["platform"] == "iOS"]
 print(max(found, key=lambda r: [int(n) for n in r["version"].split(".")])["identifier"])')
-    phone=$(xcrun simctl create "$name" "$type" "$runtime")
+    phone=$(xcrun simctl create phone "$type" "$runtime")
     xcrun simctl boot "$phone"
+    echo "$phone $look $size" > build/phone
+}
+
+run() {
+    name=phone
+    read -r phone look size < build/phone
     xcrun simctl bootstatus "$phone" > /dev/null
+    echo "$(date +%T) The phone has started"
     xcrun simctl ui "$phone" appearance "$look"
     xcrun simctl ui "$phone" content_size "$size"
     xcrun simctl status_bar "$phone" override --time 9:41 --batteryState charged --batteryLevel 100 \
@@ -52,7 +59,8 @@ print(max(found, key=lambda r: [int(n) for n in r["version"].split(".")])["ident
     xcodebuild test-without-building -project BotPartyRobot.xcodeproj -scheme RobotSimulation \
         -destination "id=$phone" -derivedDataPath build/simulator -clonedSourcePackagesDirPath build/packages \
         -resultBundlePath "$bundle" -parallel-testing-enabled NO \
-        -test-timeouts-enabled YES -maximum-test-execution-time-allowance 360 ${only[@]+"${only[@]}"} \
+        -test-timeouts-enabled YES -maximum-test-execution-time-allowance 360 \
+        -collect-test-diagnostics never ${only[@]+"${only[@]}"} \
         2>&1 | tee "build/$name.log" \
         | { grep --line-buffered -E "^Test [Cc]ase .*(passed|failed)|error:|^NOTE|Executed|Fatal error" || true; } \
         || status=$?
@@ -70,6 +78,7 @@ print(max(found, key=lambda r: [int(n) for n in r["version"].split(".")])["ident
 }
 
 case $1 in
+    phone) shift && phone "$@" ;;
     build) build ;;
     test) shift && run "$@" ;;
 esac

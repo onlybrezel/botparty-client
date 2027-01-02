@@ -77,6 +77,8 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet livekit
           uv venv --quiet --python 3.13 build/venv
           uv pip install --quiet --python build/venv -r ../requirements.txt
+      - name: Start the phone
+        run: scripts/simulator.sh phone "${{ matrix.phone }}" ${{ matrix.look }}
       - name: Build
         run: scripts/simulator.sh build
       - name: Start the servers
@@ -86,9 +88,9 @@ jobs:
           build/venv/bin/python Tests/Server/server.py > build/results/server.log 2>&1 &
           curl --retry 20 --retry-connrefused --retry-delay 1 -fsS -X POST http://127.0.0.1:8088/test/state
       - name: Test
-        run: scripts/simulator.sh test "${{ matrix.phone }}" ${{ matrix.look }} ${{ matrix.tests }}
+        run: scripts/simulator.sh test ${{ matrix.tests }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
+        if: always()
         with:
           name: simulator-${{ matrix.part }}
           path: |

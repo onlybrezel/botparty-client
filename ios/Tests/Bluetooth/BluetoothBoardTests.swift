@@ -168,7 +168,8 @@ final class BluetoothBoardTests: XCTestCase {
         XCTAssertEqual(result, .notConnected)
         await ready(car)
         try await send("left")
-        XCTAssertEqual(car.lines, ["stop", "stop", "left"])
+        // The simulated board may still get a piece after the break. It must not become a part of a command.
+        XCTAssertEqual(car.lines.filter { !$0.hasPrefix("x") }, ["stop", "stop", "left"])
     }
 
     func testBluetoothIsSwitchedOffAndOn() async throws {

@@ -1,3 +1,4 @@
+import CoreImage
 import CoreVideo
 import RobotKit
 import VideoToolbox
@@ -44,6 +45,7 @@ final class CodeReader: @unchecked Sendable {
     private let lock = NSLock()
     private var busy = false
     private var handler: ((String) -> Void)?
+    private var hasFailed = false // only used on the queue
 
     var onText: ((String) -> Void)? {
         get { lock.withLock { handler } }
@@ -57,15 +59,29 @@ final class CodeReader: @unchecked Sendable {
         }
         guard free else { return }
         queue.async {
-            for text in Self.codes(in: pixels) { self.onText?(text) }
+            for text in self.codes(in: pixels) { self.onText?(text) }
             self.queue.asyncAfter(deadline: .now() + 0.08) { self.lock.withLock { self.busy = false } }
         }
     }
 
-    static func codes(in pixels: CVPixelBuffer) -> [String] {
+    private func codes(in pixels: CVPixelBuffer) -> [String] {
         let request = VNDetectBarcodesRequest()
         request.symbologies = [.qr]
-        try? VNImageRequestHandler(cvPixelBuffer: pixels).perform([request])
-        return request.results?.compactMap(\.payloadStringValue) ?? []
+        do {
+            try VNImageRequestHandler(cvPixelBuffer: pixels).perform([request])
+        } catch {
+            if !hasFailed { RobotLog.warn("The code reader failed (\((error as NSError).code))") }
+            hasFailed = true
+        }
+        let found = request.results?.compactMap(\.payloadStringValue) ?? []
+        #if targetEnvironment(simulator)
+        // Vision needs a chip that the simulator does not have.
+        if found.isEmpty {
+            let detector = CIDetector(ofType: CIDetectorTypeQRCode, context: nil, options: nil)
+            let features = detector?.features(in: CIImage(cvPixelBuffer: pixels)) ?? []
+            return features.compactMap { ($0 as? CIQRCodeFeature)?.messageString }
+        }
+        #endif
+        return found
     }
 }

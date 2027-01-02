@@ -76,6 +76,17 @@ class AppTest: XCTestCase {
         field.typeText(text)
     }
 
+    /// Instead of what is in the field. A tap may put the cursor into the middle of the text.
+    func replace(with text: String, in label: String) {
+        let field = app.textFields[label]
+        for _ in 0 ..< 5 where !field.isHittable { app.swipeDown(velocity: .slow) }
+        for _ in 0 ..< 4 where field.value as? String != "" {
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 30))
+        }
+        field.typeText(text)
+    }
+
     /// Without the setup screens, for the tests that are about something else.
     func connected(board: Bool = true) {
         app.launchEnvironment["SIMULATION_LINK"] =
