@@ -24,7 +24,7 @@ Enter wherever the suggestion fits. At the end it says "Your robot is online."
 
 [Build your first robot](docs/first-robot.md) shows the wiring and every step.
 
-No Raspberry Pi? [An Android phone can be the robot too](docs/android.md).
+No Raspberry Pi? [An Android phone](docs/android.md) or [an iPhone](docs/iphone.md) can be the robot too.
 
 ## Everyday use
 

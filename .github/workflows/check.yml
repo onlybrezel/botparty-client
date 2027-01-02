@@ -6,6 +6,8 @@ on:
     paths-ignore:
       - 'android/**'
       - '.github/workflows/android.yml'
+      - 'ios/**'
+      - '.github/workflows/ios.yml'
   workflow_dispatch:
 
 concurrency:
