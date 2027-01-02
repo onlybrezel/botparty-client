@@ -104,7 +104,7 @@ struct ScanScreen: View {
     var body: some View {
         ZStack {
             Color.black
-            CameraPreview(camera: camera, keepsCameraOn: false)
+            CameraPreview(camera: camera, scanning: true)
             GeometryReader { space in
                 let side = min(space.size.width, space.size.height) * 0.62
                 RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(.white, lineWidth: 3)

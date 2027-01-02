@@ -171,10 +171,10 @@ final class TestPreview: UIView {
     private let source: TestPicture?
     private var timer: Timer?
 
-    init(_ source: TestPicture?) {
+    init(_ source: TestPicture?, fills: Bool) {
         self.source = source
         super.init(frame: .zero)
-        layer.contentsGravity = .resizeAspectFill
+        layer.contentsGravity = fills ? .resizeAspectFill : .resizeAspect
         layer.masksToBounds = true
     }
 
