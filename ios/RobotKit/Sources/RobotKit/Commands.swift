@@ -46,11 +46,16 @@ private func lineText(_ value: JSON) -> String {
         return lineText(value["x"] ?? .null) + " " + lineText(value["y"] ?? .null)
     case let .number(literal):
         let number = Double(literal) ?? 0
-        text = number == number.rounded() && !isWhole(literal) ? String(format: "%.0f", number) : pythonStyle(value)
+        text = number == number.rounded() && !isWhole(literal) ? String(format: "%.0f", number == 0 ? 0 : number) : pythonStyle(value)
     case let .string(string): text = string
     default: text = pythonStyle(value)
     }
-    return text.split(whereSeparator: \.isWhitespace).joined(separator: " ") // one command is always one line
+    return text.split(whereSeparator: isSpace).joined(separator: " ") // one command is always one line
+}
+
+/// Python counts four old control characters as spaces too.
+private func isSpace(_ character: Character) -> Bool {
+    character.isWhitespace || ("\u{1C}" ... "\u{1F}").contains(character)
 }
 
 private func isWhole(_ literal: String) -> Bool {

@@ -166,6 +166,8 @@ final class ProtocolTests: XCTestCase {
             XCTAssertEqual(boardLine(item["command"]?.text ?? "", value), item["line"]?.text)
         }
         XCTAssertEqual(boardLine("forward", .null), "forward")
+        XCTAssertEqual(boardLine("speed", JSON(parsing: "-0.0")), "speed 0")
+        XCTAssertEqual(boardLine("a\u{1F}b", "c\u{1C}\nd"), "a b c d")
     }
 
     func testCommandNames() {
