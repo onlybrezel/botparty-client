@@ -140,7 +140,7 @@ struct MainScreen: View {
         return NavigationLink(value: Page.board) {
             HStack(spacing: 12) {
                 Image(systemName: "cpu").font(.system(size: 21))
-                    .foregroundStyle(view.board.isReady ? Palette.online : Palette.quiet)
+                    .foregroundStyle(view.board.isReady ? Palette.online : Palette.quiet).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(line.name).font(.strong)
                     Text(line.state).font(.small).foregroundStyle(Palette.quiet)
@@ -148,6 +148,7 @@ struct MainScreen: View {
                 .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(Palette.quiet)
+                    .accessibilityHidden(true)
             }
             .card()
         }
@@ -214,6 +215,7 @@ private struct Tile: View {
             ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
         layout {
             Image(systemName: icon).font(.system(size: 19)).frame(width: 26, height: 24, alignment: .leading)
+                .accessibilityHidden(true)
             Text(label).font(.small).multilineTextAlignment(.leading)
         }
         .foregroundStyle(active ? Palette.onSecondary : Palette.text)

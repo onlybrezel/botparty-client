@@ -63,7 +63,7 @@ struct BoardScreen: View {
     private func row(_ board: PickedBoard, _ action: String, _ onTap: @escaping () -> Void) -> some View {
         Button(action: onTap) {
             HStack(spacing: 12) {
-                Image(systemName: "cpu").font(.system(size: 21)).foregroundStyle(Palette.quiet)
+                Image(systemName: "cpu").font(.system(size: 21)).foregroundStyle(Palette.quiet).accessibilityHidden(true)
                 Text(board.name.isEmpty ? Texts.namelessBoard : board.name).font(.strong).multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
                 Text(action).font(.strong).foregroundStyle(Palette.link)

@@ -65,7 +65,7 @@ final class TourTests: AppTest {
         XCUIDevice.shared.orientation = .portrait
 
         tap("Dark screen")
-        XCTAssertTrue(app.buttons["Tap the screen to go back"].waitForExistence(timeout: 20))
+        see("Tap the screen to go back")
         picture("dark-screen")
         XCTAssertTrue(app.buttons["Emergency stop"].firstMatch.isHittable)
         tap("Tap the screen to go back")

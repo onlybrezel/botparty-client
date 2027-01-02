@@ -47,16 +47,18 @@ class AppTest: XCTestCase {
         }
     }
 
-    func text(_ text: String) -> XCUIElement {
-        app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    /// As a text, or on a button.
+    private func shows(_ label: String) -> Bool {
+        let fits = NSPredicate(format: "label CONTAINS %@", label)
+        return app.staticTexts.matching(fits).firstMatch.exists || app.buttons.matching(fits).firstMatch.exists
     }
 
     func see(_ label: String, _ seconds: Double = 20, line: UInt = #line) {
-        XCTAssertTrue(text(label).waitForExistence(timeout: seconds), "missing: \(label)", line: line)
+        wait("missing: \(label)", seconds, line: line) { shows(label) }
     }
 
     func gone(_ label: String, _ seconds: Double = 20, line: UInt = #line) {
-        wait("still there: \(label)", seconds, line: line) { !text(label).exists }
+        wait("still there: \(label)", seconds, line: line) { !shows(label) }
     }
 
     /// Scrolls until the button can be reached, as a person would.
