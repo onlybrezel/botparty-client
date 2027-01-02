@@ -40,6 +40,17 @@ import XCTest
 
     private func online(_ count: Int = 1) async { await until("online") { self.server.connections == count } }
 
+    /// The next connection comes after `seconds`, and a network that returns does not cut the pause short.
+    private func expectPause(_ seconds: Double, line: UInt = #line, after event: () -> Void) async {
+        let start = monotonicSeconds()
+        event()
+        await until("online again", line: line) {
+            self.client.networkReturned()
+            return self.server.connections == 2
+        }
+        XCTAssertGreaterThanOrEqual(monotonicSeconds() - start, seconds, line: line)
+    }
+
     private func check(_ result: String, _ expected: String, line: UInt = #line) {
         XCTAssertEqual(result, expected, line: line)
     }
@@ -148,24 +159,17 @@ import XCTest
         server.send("server:shutdown", ["retryAfterMs": .number(1_000), "message": "Update"])
         client.networkReturned() // nothing to do, it is connected
         await pause(0.02)
-        server.socket?.hangUp("")
-        await until { self.states.all.last?.link == .connecting }
-        client.networkReturned() // does not cut the announced pause short
-        await pause(0.5)
-        XCTAssertEqual(server.connections, 1)
-        await online(2)
+        await expectPause(1) { self.server.socket?.hangUp("") }
+        XCTAssertTrue(states.all.contains { $0.link == .connecting })
         await client.shutdown()
     }
 
     func testAReplacedRobotWaitsInsteadOfFighting() async {
         start { $0.gateway.maxRetry = 0.4 }
+        client.networkReturned() // while it is still connecting
         await online()
-        server.socket?.hangUp("Replaced by a newer connection")
-        client.networkReturned()
-        await until { self.states.all.last?.link == .takenOver }
-        await pause(0.2)
-        XCTAssertEqual(server.connections, 1)
-        await online(2)
+        await expectPause(0.4) { self.server.socket?.hangUp("Replaced by a newer connection") }
+        XCTAssertTrue(states.all.contains { $0.link == .takenOver })
         await client.shutdown()
     }
 

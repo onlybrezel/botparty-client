@@ -97,6 +97,7 @@ struct GatewayTiming: Sendable {
             failures += 1
             if seconds > 0 {
                 RobotLog.info("Reconnecting in \(Int(seconds.rounded())) s")
+                if patient { pause.forget() } // the network may have returned while it was connecting
                 await pause.wait(seconds)
             }
         }
@@ -195,6 +196,9 @@ struct GatewayTiming: Sendable {
         ended = true
         sleeper?.cancel()
     }
+
+    /// The next wait takes its full time.
+    func forget() { ended = false }
 
     public func wait(_ seconds: Double) async {
         defer { ended = false }
