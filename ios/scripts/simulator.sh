@@ -3,7 +3,7 @@
 # Screenshots, the recording and what a viewer saw end up in build/results.
 #
 #   scripts/simulator.sh build
-#   scripts/simulator.sh test <name> <device type> <light|dark> <text size> [tests]
+#   scripts/simulator.sh test <phone> <light|dark> <text size> [tests]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 results=build/results
@@ -24,8 +24,9 @@ build() {
 }
 
 run() {
-    name=$1 type=$2 look=$3 size=$4
-    shift 4
+    type=$1 look=$2 size=$3
+    shift 3
+    name=phone
     runtime=$(xcrun simctl list runtimes -j | python3 -c '
 import json, sys
 found = [r for r in json.load(sys.stdin)["runtimes"] if r["isAvailable"] and r["platform"] == "iOS"]

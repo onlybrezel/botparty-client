@@ -46,8 +46,18 @@ jobs:
           retention-days: 14
 
   simulator:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - phone: iPhone 17
+            look: light large
+          - phone: iPhone SE (3rd generation)
+            look: dark accessibility-large
+            tests: TourTests/TourTests/testTour
+    name: ${{ matrix.phone }}
     runs-on: macos-26
-    timeout-minutes: 55
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,7 +71,6 @@ jobs:
           uv venv --quiet --python 3.13 build/venv
           uv pip install --quiet --python build/venv -r ../requirements.txt
       - name: Build
-        id: build
         run: scripts/simulator.sh build
       - name: Start the servers
         run: |
@@ -69,17 +78,12 @@ jobs:
           livekit-server --dev --bind 127.0.0.1 > build/results/livekit.log 2>&1 &
           build/venv/bin/python Tests/Server/server.py > build/results/server.log 2>&1 &
           curl --retry 20 --retry-connrefused --retry-delay 1 -fsS -X POST http://127.0.0.1:8088/test/state
-      - name: iPhone 17
-        run: scripts/simulator.sh test iphone-17 "iPhone 17" light large
-      - name: iPhone SE, dark, large text
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: >-
-          scripts/simulator.sh test iphone-se "iPhone SE (3rd generation)" dark accessibility-large
-          TourTests/TourTests/testTour
+      - name: Test
+        run: scripts/simulator.sh test "${{ matrix.phone }}" ${{ matrix.look }} ${{ matrix.tests }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: simulator
+          name: ${{ matrix.phone }}
           path: |
             ios/build/results
             ios/build/viewer
