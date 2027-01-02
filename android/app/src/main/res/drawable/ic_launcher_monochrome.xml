@@ -1,0 +1,28 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- The robot of the logo on wheels: this phone drives. -->
+    <group
+        android:scaleX="0.82"
+        android:scaleY="0.82"
+        android:translateX="27.76"
+        android:translateY="26.5">
+        <path
+            android:fillColor="#FFF"
+            android:pathData="M28.4,9.5a3.6,3.6 0,1 1,7.2 0a3.6,3.6 0,1 1,-7.2 0" />
+        <path
+            android:pathData="M32,11.5V18.5"
+            android:strokeWidth="3"
+            android:strokeColor="#FFF"
+            android:strokeLineCap="round" />
+        <path
+            android:fillColor="#FFF"
+            android:fillType="evenOdd"
+            android:pathData="M21,16h22a14,14 0,0 1,14 14v10a14,14 0,0 1,-14 14h-22a14,14 0,0 1,-14 -14v-10a14,14 0,0 1,14 -14zM19.4,33.5a4.6,4.6 0,1 1,9.2 0a4.6,4.6 0,1 1,-9.2 0zM35.4,33.5a4.6,4.6 0,1 1,9.2 0a4.6,4.6 0,1 1,-9.2 0z" />
+        <path
+            android:fillColor="#FFF"
+            android:pathData="M12,57a7,7 0,0 0,14 0zM38,57a7,7 0,0 0,14 0z" />
+    </group>
+</vector>
