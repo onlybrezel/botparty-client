@@ -68,7 +68,7 @@ fun ScanScreen(camera: PhoneCamera, allowInsecure: Boolean, onFound: (Connection
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        CameraPreview(camera, mirror = false, Modifier.fillMaxSize())
+        CameraPreview(camera, mirror = false, Modifier.fillMaxSize(), crop = true)
         Canvas(Modifier.fillMaxSize()) {
             val side = minOf(size.width, size.height) * 0.62f
             val corner = Offset((size.width - side) / 2, (size.height - side) / 2)

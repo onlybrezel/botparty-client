@@ -128,7 +128,7 @@ private fun Picture(
                 Button(Texts.ALLOW_CAMERA, actions.allowCamera)
             }
             resting -> Placeholder(Texts.RESTING, Texts.RESTING_TEXT)
-            else -> CameraPreview(camera, mirror = view.settings.frontCamera, Modifier.fillMaxSize())
+            else -> CameraPreview(camera, mirror = view.settings.frontCamera)
         }
         if (cameraAllowed && !resting && view.cameraProblem != null) {
             Box(Modifier.fillMaxSize().background(colors.card), contentAlignment = Alignment.Center) {

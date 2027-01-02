@@ -1,5 +1,11 @@
 # Changelog
 
+## Android app 0.1.0
+
+- New: an app that turns an Android phone into a robot, with its camera, its microphone and an Arduino or ESP32 on
+  USB or Bluetooth.
+- A sketch for the ESP32. The one for the Arduino can now use a Bluetooth module.
+
 ## 0.4.0
 
 - The website can choose the picture of each camera (Smooth, Balanced, Sharp or Data saver) and whether all

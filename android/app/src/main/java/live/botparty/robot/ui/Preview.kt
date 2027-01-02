@@ -1,5 +1,7 @@
 package live.botparty.robot.ui
 
+import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -9,18 +11,20 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleStartEffect
 import live.botparty.robot.media.PhoneCamera
-import livekit.org.webrtc.RendererCommon
+import livekit.org.webrtc.RendererCommon.ScalingType
 import livekit.org.webrtc.SurfaceViewRenderer
 
 /** What the camera sees. Draws nothing while the app is not on the screen. */
 @Composable
-fun CameraPreview(camera: PhoneCamera, mirror: Boolean, modifier: Modifier = Modifier) {
+fun CameraPreview(camera: PhoneCamera, mirror: Boolean, modifier: Modifier = Modifier, crop: Boolean = false) {
     val context = LocalContext.current
     val renderer = remember {
         SurfaceViewRenderer(context).apply {
             init(camera.egl.eglBaseContext, null)
             setEnableHardwareScaler(true)
-            setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+            // Normally all of it, as the viewers see it.
+            setScalingType(if (crop) ScalingType.SCALE_ASPECT_FILL else ScalingType.SCALE_ASPECT_FIT)
+            layoutParams = ViewGroup.LayoutParams(WRAP_CONTENT, WRAP_CONTENT)
             setFpsReduction(PREVIEW_FPS)
         }
     }

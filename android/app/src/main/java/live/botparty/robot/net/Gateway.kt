@@ -144,7 +144,7 @@ class Gateway(
         )
         while (true) {
             val event = events.receive()
-            if (event is Event.Closed) throw IOException("the server closed the connection ${event.reason}".trim())
+            if (event is Event.Closed) throw IOException("no answer from the server ${event.reason}".trim())
             val message = readMessage((event as Event.Text).text)
             when {
                 message.event == Protocol.ROBOT_CLAIM && message.data.flag("success") == true -> return

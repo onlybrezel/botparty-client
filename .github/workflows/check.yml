@@ -3,6 +3,9 @@ name: Check
 # Only pull requests: main moves by merging what was checked here.
 on:
   pull_request:
+    paths-ignore:
+      - 'android/**'
+      - '.github/workflows/android.yml'
   workflow_dispatch:
 
 concurrency:
