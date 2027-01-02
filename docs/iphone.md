@@ -51,8 +51,8 @@ arrives for a second. Keep that part if you change it.
 - **Emergency stop** stops the motors at once. Only you can allow driving again, on your robot's page.
 - During a phone call the robot stands still.
 - When the iPhone gets hot, the picture gets smaller until it has cooled down.
-- Nobody is watching? The camera and the microphone rest after a minute. Turn that off on the website under
-  **Advanced**.
+- The camera and the microphone rest a minute after the last viewer has left. To change that, turn off
+  **Efficiency mode** on your robot's page under **Advanced**.
 
 ## If something does not work
 
