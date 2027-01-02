@@ -216,7 +216,13 @@ private struct Tile: View {
         layout {
             Image(systemName: icon).font(.system(size: 19)).frame(width: 26, height: 24, alignment: .leading)
                 .accessibilityHidden(true)
-            Text(label).font(.small).multilineTextAlignment(.leading)
+            if size.isAccessibilitySize {
+                Text(label).font(.small).multilineTextAlignment(.leading)
+            } else {
+                // One word in each line, a little smaller where a long one does not fit.
+                Text(label.replacingOccurrences(of: " ", with: "\n")).font(.small).lineLimit(2).minimumScaleFactor(0.6)
+                    .multilineTextAlignment(.leading).accessibilityLabel(label)
+            }
         }
         .foregroundStyle(active ? Palette.onSecondary : Palette.text)
         .frame(maxHeight: .infinity, alignment: .topLeading)
@@ -230,25 +236,43 @@ struct BottomBar: View {
     var start: (() -> Void)?
 
     var body: some View {
-        HStack(spacing: 10) {
+        Group {
             if robot.view.running {
-                let stopped = robot.view.client.emergency
-                Button { Task { await robot.stop() } } label: { Text(Texts.switchOff).frame(maxHeight: .infinity) }
-                    .bigButton(.quiet, height: 60, wide: false)
-                Button(action: robot.emergencyStop) {
-                    Text(stopped ? Texts.stopped : Texts.emergencyStop).frame(maxHeight: .infinity)
+                // One above the other when large letters need the width.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        switchOff.bigButton(.quiet, height: 60, wide: false)
+                        emergencyStop
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    VStack(spacing: 8) {
+                        emergencyStop
+                        switchOff.bigButton(.quiet)
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-                .bigButton(.danger, height: 60)
-                .disabled(stopped)
             } else if let start {
                 Button(Texts.start, action: start).bigButton(height: 60)
             }
         }
-        .fixedSize(horizontal: false, vertical: true)
         .padding(EdgeInsets(top: 4, leading: 16, bottom: 10, trailing: 16))
         .frame(maxWidth: 592)
         .frame(maxWidth: .infinity)
         .background(Palette.background.ignoresSafeArea())
+    }
+
+    private var switchOff: some View {
+        Button(Texts.switchOff) { Task { await robot.stop() } }
+    }
+
+    private var emergencyStop: some View {
+        let stopped = robot.view.client.emergency
+        return Button(action: robot.emergencyStop) {
+            // Keeps its size, so that no button moves under the finger.
+            Text(Texts.emergencyStop).hidden().overlay { Text(stopped ? Texts.stopped : Texts.emergencyStop) }
+        }
+        .bigButton(.danger, height: 60)
+        .disabled(stopped)
     }
 }
 
