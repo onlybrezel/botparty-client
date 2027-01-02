@@ -3,7 +3,7 @@ import SwiftUI
 
 struct BigButton: ButtonStyle {
     enum Kind {
-        case primary, quiet, danger
+        case primary, quiet, danger, notice
     }
 
     var kind = Kind.primary
@@ -30,10 +30,11 @@ struct BigButton: ButtonStyle {
         case .primary: Palette.primary
         case .quiet: Palette.muted
         case .danger: Palette.danger
+        case .notice: Palette.background
         }
     }
 
-    private var ink: Color { !enabled ? Palette.quiet : kind == .quiet ? Palette.text : .white }
+    private var ink: Color { !enabled ? Palette.quiet : kind == .quiet || kind == .notice ? Palette.text : .white }
 }
 
 extension View {

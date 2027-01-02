@@ -51,4 +51,23 @@ final class StatusTests: XCTestCase {
         XCTAssertEqual(Note.wasOff(minutes: 0).title, "The robot was off for a moment")
         XCTAssertEqual(Note.wasOff(minutes: 2).title, "The robot was off for 2 minutes")
     }
+
+    func testLicencesFillANarrowScreen() {
+        XCTAssertEqual(unwrapped("""
+        MIT License
+
+        Copyright (c) 2026 BotParty contributors and everybody who helped
+        Copyright (c) 2025 Somebody
+        Permission is hereby granted, free of charge, to any person obtaining a copy
+        of this software
+        * to do this
+        """), """
+        MIT License
+
+        Copyright (c) 2026 BotParty contributors and everybody who helped
+        Copyright (c) 2025 Somebody
+        Permission is hereby granted, free of charge, to any person obtaining a copy of this software
+        * to do this
+        """)
+    }
 }

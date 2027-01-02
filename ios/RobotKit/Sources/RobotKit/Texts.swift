@@ -168,3 +168,16 @@ public enum Texts {
     public static let stopUnconfirmed = "The motors did not confirm the stop."
     public static let boardMissing = "The board is not connected. Check its power."
 }
+
+/// Joins the lines of a licence that was broken for a wide page, so that it fills a narrow screen.
+public func unwrapped(_ text: String) -> String {
+    var lines: [String] = [], last = ""
+    for raw in text.components(separatedBy: "\n") {
+        let line = raw.trimmingCharacters(in: .whitespaces)
+        let goesOn = last.count > 45 && last.contains(" ") && line.first.map { $0.isLetter || "\"'(".contains($0) } == true
+            && !line.hasPrefix("Copyright (") && !line.hasPrefix("(a)")
+        if goesOn { lines[lines.count - 1] += " " + line } else { lines.append(line) }
+        last = line
+    }
+    return lines.joined(separator: "\n")
+}

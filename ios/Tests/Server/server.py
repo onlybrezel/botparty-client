@@ -65,6 +65,7 @@ class Viewer:
         @self.room.on("track_subscribed")
         def subscribed(track: rtc.Track, *_: Any) -> None:
             if track.kind == rtc.TrackKind.KIND_VIDEO:
+                self.forget()  # the stream of an earlier track would count its pictures again
                 self.tasks.append(asyncio.create_task(self.watch(track)))
             else:
                 self.stats["sound"] = True
@@ -113,10 +114,13 @@ class Viewer:
         (OUTPUT / f"{name}.png").write_bytes(png(self.picture))
         (OUTPUT / f"{name}.json").write_text(json.dumps(self.report()))
 
-    async def stop(self) -> None:
+    def forget(self) -> None:
         for task in self.tasks:
             task.cancel()
         self.tasks.clear()
+
+    async def stop(self) -> None:
+        self.forget()
         if self.room:
             await self.room.disconnect()
         self.room = None

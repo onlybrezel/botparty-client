@@ -14,45 +14,57 @@ struct SetupScreen: View {
     @State private var otherServer = false
     @State private var server = ""
     @State private var mistake: String?
-    @FocusState private var focus: Bool
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                if !again {
-                    Face(mood: .awake, size: 84).padding(.bottom, 16)
-                    Text(Texts.setupTitle).font(.title).accessibilityAddTraits(.isHeader).padding(.bottom, 8)
+        ScrollViewReader { page in
+            ScrollView { form }
+                .onChange(of: mistake ?? failure) { problem in
+                    guard problem != nil else { return }
+                    DispatchQueue.main.async { withAnimation { page.scrollTo(Self.end, anchor: .bottom) } }
                 }
-                Text(Texts.setupText).font(.normal).foregroundStyle(Palette.quiet).padding(.bottom, 22)
-                Button(Texts.scan, action: scan).bigButton().disabled(busy).padding(.bottom, 24)
-                field(Texts.code, SecretField(text: $code, label: Texts.code, onDone: send))
-                if otherServer {
-                    field(Texts.server, TextField(Texts.serverHint, text: $server).keyboardType(.URL).onSubmit(send)
-                        .accessibilityLabel(Texts.server))
-                        .padding(.top, 14)
-                }
-                if let problem = mistake ?? failure {
-                    NoticeBox(title: Texts.notConnected, text: problem, color: Palette.danger).padding(.top, 12)
-                }
-                Button(busy ? Texts.connecting : Texts.connect, action: send).bigButton(.quiet)
-                    .disabled(busy || code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .padding(.top, 14)
-                if !otherServer {
-                    Button(Texts.otherServer) { otherServer = true }
-                        .font(.strong).foregroundStyle(Palette.link).frame(minHeight: 48).buttonStyle(.plain)
-                }
-            }
-            .frame(maxWidth: 480, alignment: .leading)
-            .padding(.horizontal, 20)
-            .padding(.vertical, again ? 12 : 28)
-            .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
+        // Nothing may run into the clock.
+        .overlay(alignment: .top) { Color.clear.frame(height: 0).background(Palette.background, ignoresSafeAreaEdges: .top) }
         .foregroundStyle(Palette.text)
         .background(Palette.background.ignoresSafeArea())
         .navigationTitle(again ? Texts.newCodeTitle : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(again ? .visible : .hidden, for: .navigationBar)
+    }
+
+    private static let end = "end"
+
+    private var form: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !again {
+                Face(mood: .awake, size: 84).padding(.bottom, 16)
+                Text(Texts.setupTitle).font(.title).accessibilityAddTraits(.isHeader).padding(.bottom, 8)
+            }
+            Text(Texts.setupText).font(.normal).foregroundStyle(Palette.quiet).padding(.bottom, 22)
+            Button(Texts.scan, action: scan).bigButton().disabled(busy).padding(.bottom, 24)
+            field(Texts.code, SecretField(text: $code, label: Texts.code, onDone: send))
+            if otherServer {
+                field(Texts.server, TextField(Texts.serverHint, text: $server).keyboardType(.URL).onSubmit(send)
+                    .accessibilityLabel(Texts.server))
+                    .padding(.top, 14)
+            }
+            if let problem = mistake ?? failure {
+                NoticeBox(title: Texts.notConnected, text: problem, color: Palette.danger).padding(.top, 12)
+            }
+            Button(busy ? Texts.connecting : Texts.connect, action: send).bigButton(.quiet)
+                .disabled(busy || code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .padding(.top, 14)
+            if !otherServer {
+                Button(Texts.otherServer) { otherServer = true }
+                    .font(.strong).foregroundStyle(Palette.link).frame(minHeight: 48).buttonStyle(.plain)
+            }
+        }
+        .frame(maxWidth: 480, alignment: .leading)
+        .padding(.horizontal, 20)
+        .padding(.vertical, again ? 12 : 28)
+        .frame(maxWidth: .infinity)
+        .id(Self.end)
     }
 
     private func field(_ label: String, _ input: some View) -> some View {

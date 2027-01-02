@@ -124,7 +124,7 @@ struct LicencesScreen: View {
         .task {
             let files = Bundle.main.urls(forResourcesWithExtension: "txt", subdirectory: "Licences") ?? []
             texts = files.sorted { $0.lastPathComponent < $1.lastPathComponent }.compactMap { file in
-                (try? String(contentsOf: file, encoding: .utf8)).map { (file.deletingPathExtension().lastPathComponent, $0) }
+                (try? String(contentsOf: file, encoding: .utf8)).map { (file.deletingPathExtension().lastPathComponent, unwrapped($0)) }
             }
         }
     }

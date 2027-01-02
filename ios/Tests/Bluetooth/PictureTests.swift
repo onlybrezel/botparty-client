@@ -79,6 +79,8 @@ final class PictureTests: XCTestCase {
         let source = Source()
         let camera = PhoneCamera(source: source)
         camera.use(.preview, true)
+        camera.use(.preview, true) // the phone is turned
+        camera.use(.preview, false)
         camera.startVideo(Picture(1920, 1080, 30, 5000)) { _ in }
         camera.settings(front: true, turn: 90)
         camera.use(.preview, false)

@@ -21,9 +21,10 @@ class AppTest: XCTestCase {
 
     // MARK: Tools
 
-    func picture(_ name: String) {
+    func picture(_ name: String, _ screen: @autoclosure () -> XCUIScreenshot? = nil) {
         count += 1
-        let attachment = XCTAttachment(screenshot: app.screenshot())
+        Thread.sleep(forTimeInterval: 1) // until the camera picture is there
+        let attachment = XCTAttachment(screenshot: screen() ?? app.screenshot())
         attachment.name = String(format: "%02d-%@", count, name)
         attachment.lifetime = .keepAlways
         add(attachment)
@@ -65,7 +66,13 @@ class AppTest: XCTestCase {
     func tap(_ label: String, line: UInt = #line) {
         let button = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
         guard button.waitForExistence(timeout: 20) else { return XCTFail("no button: \(label)", line: line) }
-        for _ in 0 ..< 6 where !button.isHittable {
+        // Something below the bar at the bottom counts as hittable, but the bar would get the tap.
+        let bar = app.buttons["Switch off"].firstMatch
+        func covered() -> Bool {
+            !button.isHittable || label != "Emergency stop" && label != "Switch off" && bar.exists
+                && button.frame.midY > bar.frame.minY - 8
+        }
+        for _ in 0 ..< 6 where covered() {
             (app.scrollViews.allElementsBoundByIndex.last ?? app).swipeUp(velocity: .slow)
         }
         button.tap()

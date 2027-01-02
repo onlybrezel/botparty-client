@@ -90,22 +90,22 @@ struct MainScreen: View {
         VStack(spacing: 10) {
             if let note = view.note {
                 NoticeBox(title: note.title, text: note.text, color: Palette.link) {
-                    Button(Texts.hide, action: robot.hideNote).bigButton(.quiet, height: 48, wide: false)
+                    Button(Texts.hide, action: robot.hideNote).bigButton(.notice, height: 48, wide: false)
                 }
             }
             if view.running, view.client.emergency {
                 NoticeBox(title: Texts.stoppedTitle, text: Texts.stoppedText, color: Palette.danger) {
-                    Button(Texts.openRobotPage, action: actions.openPage).bigButton(.quiet, height: 48, wide: false)
+                    Button(Texts.openRobotPage, action: actions.openPage).bigButton(.notice, height: 48, wide: false)
                 }
             }
             ForEach(problems(view), id: \.title) { problem in
                 NoticeBox(title: problem.title, text: problem.next, color: Palette.warning) {
                     switch problem.fix {
                     case .newCode:
-                        NavigationLink(Texts.enterNewCode, value: Page.newCode).bigButton(.quiet, height: 48, wide: false)
+                        NavigationLink(Texts.enterNewCode, value: Page.newCode).bigButton(.notice, height: 48, wide: false)
                     case .phoneSettings:
                         Button(Texts.openPhoneSettings, action: actions.openPhoneSettings)
-                            .bigButton(.quiet, height: 48, wide: false)
+                            .bigButton(.notice, height: 48, wide: false)
                     case nil: EmptyView()
                     }
                 }

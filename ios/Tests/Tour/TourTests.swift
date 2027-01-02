@@ -61,7 +61,7 @@ final class TourTests: AppTest {
 
         XCUIDevice.shared.orientation = .landscapeLeft
         Thread.sleep(forTimeInterval: 2)
-        picture("landscape")
+        picture("landscape", XCUIScreen.main.screenshot())
         XCUIDevice.shared.orientation = .portrait
 
         tap("Dark screen")

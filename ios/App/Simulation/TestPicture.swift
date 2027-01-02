@@ -173,6 +173,7 @@ private let previewQueue = DispatchQueue(label: "live.botparty.robot.testpreview
 final class TestPreview: UIView {
     private let source: TestPicture?
     private var timer: Timer?
+    private var drawing = false
 
     init(_ source: TestPicture?, fills: Bool) {
         self.source = source
@@ -195,7 +196,8 @@ final class TestPreview: UIView {
 
     /// Small and not on the main thread, because the Mac of the tests draws without a graphics chip.
     private func show() {
-        guard let (pixels, turn) = source?.latest else { return }
+        guard !drawing, let (pixels, turn) = source?.latest else { return }
+        drawing = true
         let shot = Shot(pixels: pixels, time: 0, turn: turn)
         previewQueue.async { [weak self] in
             let side: CGImagePropertyOrientation = switch shot.turn {
@@ -207,7 +209,10 @@ final class TestPreview: UIView {
             let image = CIImage(cvPixelBuffer: shot.pixels).oriented(side)
                 .transformed(by: CGAffineTransform(scaleX: 0.5, y: 0.5))
             let picture = previewContext.createCGImage(image, from: image.extent)
-            DispatchQueue.main.async { self?.layer.contents = picture }
+            DispatchQueue.main.async {
+                self?.layer.contents = picture
+                self?.drawing = false
+            }
         }
     }
 }

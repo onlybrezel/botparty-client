@@ -39,6 +39,7 @@ final class PhoneCamera: @unchecked Sendable {
 
     // Only used on the queue.
     private var uses: Set<Use> = []
+    private var previews = 0 // while the phone is turned, the new one appears before the old one goes
     private var front = false
     private var picture = Picture.standard
     private var running: (front: Bool, picture: Picture)?
@@ -78,7 +79,8 @@ final class PhoneCamera: @unchecked Sendable {
 
     func use(_ use: Use, _ on: Bool) {
         queue.async {
-            if on { self.uses.insert(use) } else { self.uses.remove(use) }
+            if use == .preview { self.previews += on ? 1 : -1 }
+            if on || (use == .preview && self.previews > 0) { self.uses.insert(use) } else { self.uses.remove(use) }
             self.update()
         }
     }

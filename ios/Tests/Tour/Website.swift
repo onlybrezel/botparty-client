@@ -9,7 +9,7 @@ struct Website {
     func call(_ name: String, _ body: [String: Any] = [:]) -> [String: Any] {
         var request = URLRequest(url: URL(string: "\(Self.address)/test/\(name)")!, timeoutInterval: 30)
         request.httpMethod = "POST"
-        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        request.httpBody = try? JSONSerialization.data(withJSONObject: body, options: .sortedKeys)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var answer: [String: Any] = [:]
         let done = DispatchSemaphore(value: 0)

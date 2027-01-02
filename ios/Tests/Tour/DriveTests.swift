@@ -36,6 +36,7 @@ final class DriveTests: AppTest {
         see("Front camera")
         Thread.sleep(forTimeInterval: 3)
         website.call("save", ["name": "front-camera"])
+        XCTAssertEqual(website.viewer["fps"] as? Double ?? 0, 15, accuracy: 4)
 
         website.phone(["camera": "busy"])
         see("Another app is using the camera.")
