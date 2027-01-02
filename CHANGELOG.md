@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: when the emergency stop was released twice and pressed again in between, the second release could cancel
+  the new stop.
+
 ## Android app 0.1.0
 
 - New: an app that turns an Android phone into a robot, with its camera, its microphone and an Arduino or ESP32 on

@@ -2,6 +2,7 @@ package live.botparty.robot
 
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -176,6 +177,25 @@ class ClientTest {
 
         send(actions("reset_safety"))
         until { telemetry().flag("emergencyStopped") == false }
+        assertEquals("ACK", command("forward"))
+    }
+
+    @Test
+    fun `a release that still waits does not release a later emergency stop`() = scenario {
+        client.emergencyStop()
+        until { arduino.lines.size == 2 }
+        arduino.hold = CountDownLatch(1)
+        arduino.arriving = null
+        send(actions("reset_safety", "reset_safety"))
+        until { arduino.arriving == "stop" }
+        client.emergencyStop()
+        arduino.hold!!.countDown()
+        until { arduino.lines.size >= 4 } // the stops of both releases
+        delay(100)
+        assertEquals("emergency_stopped", command("forward"))
+
+        send(actions("reset_safety"))
+        until { !stopped }
         assertEquals("ACK", command("forward"))
     }
 

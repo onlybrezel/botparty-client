@@ -151,7 +151,7 @@ class ControlTest {
         assertEquals("emergency_stopped", send("forward"))
         own { control.restartBoard() }
         assertEquals("emergency_stopped", send("forward"))
-        own { control.releaseEmergencyStop() }
+        own { control.releaseEmergencyStop(control.safety.emergencies) }
         assertEquals("ACK", send("forward"))
         assertEquals(listOf(true, false), changes)
     }
@@ -177,7 +177,7 @@ class ControlTest {
         arduino.arriving = null
         val release = scope.launch {
             try {
-                control.releaseEmergencyStop()
+                control.releaseEmergencyStop(control.safety.emergencies)
                 fail("released")
             } catch (_: IllegalStateException) {
                 // pressed again

@@ -269,12 +269,13 @@ class RobotClient(
         while (seenActions.size > 256) seenActions.removeFirst()
         val stream = data.obj("stream")?.let(StreamPolicy::from)
         if (stream == null && new.isEmpty()) return
+        val emergencies = control.safety.emergencies // a release that waits must not release a later stop
         scope.launch {
             actions.withLock {
                 for (action in new) {
                     RobotLog.info("Dashboard action: ${action.type}")
                     try {
-                        run(action)
+                        run(action, emergencies)
                     } catch (error: CancellationException) {
                         throw error
                     } catch (error: Exception) {
@@ -286,12 +287,12 @@ class RobotClient(
         }
     }
 
-    private suspend fun run(action: RemoteAction) {
+    private suspend fun run(action: RemoteAction, emergencies: Int) {
         when (action.type) {
             "restart_video" -> media.restart()
             "restart_control" -> control.restartBoard()
             "reset_safety" -> {
-                control.releaseEmergencyStop()
+                control.releaseEmergencyStop(emergencies)
                 keepEmergency(false)
             }
             "set_log_stream" -> RobotLog.enable(action.durationSec ?: 120.0)

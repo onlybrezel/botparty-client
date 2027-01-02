@@ -279,8 +279,13 @@ class RobotControl:
             self._hardware_problem = ""
         return handler
 
-    async def reset_emergency_stop(self) -> None:
-        count = self._emergency_count
+    @property
+    def emergency_count(self) -> int:
+        return self._emergency_count
+
+    async def reset_emergency_stop(self, count: int) -> None:
+        """Releases no emergency stop that was pressed after ``count`` of them."""
+
         if not await self.stop():
             raise RuntimeError("the motors did not confirm the stop")
         if count != self._emergency_count:

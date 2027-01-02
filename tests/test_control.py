@@ -5,12 +5,15 @@ import contextlib
 import itertools
 import threading
 import weakref
+from collections import deque
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from fakes import FakeHardware, FakeSpeech, make_config, until
 
 import botparty_robot.control as control_module
+from botparty_robot.client import BotPartyClient
 from botparty_robot.client_state import QueuedHardwareCommand
 from botparty_robot.command_queue import HardwareCommandQueue
 from botparty_robot.control import RobotControl
@@ -182,9 +185,29 @@ def test_emergency_stop_stays_until_it_is_reset(monkeypatch) -> None:
             await robot.control.restart_hardware()
             assert (await robot.do("forward"))["message"] == "emergency_stopped"
 
-            await robot.control.reset_emergency_stop()
+            await robot.control.reset_emergency_stop(robot.control.emergency_count)
             assert (await robot.do("forward"))["status"] == "ACK"
             assert robot.emergency_changes == [True, False]
+
+    asyncio.run(scenario())
+
+
+def test_waiting_reset_does_not_cancel_a_later_emergency_stop(monkeypatch) -> None:
+    async def scenario() -> None:
+        async with Robot(monkeypatch) as robot:
+            client: Any = SimpleNamespace(
+                control=robot.control, _seen_action_ids=deque(), _action_lock=asyncio.Lock()
+            )
+            client._run_actions = BotPartyClient._run_actions.__get__(client)
+            client._run_action = BotPartyClient._run_action.__get__(client)
+            reset = {"type": "reset_safety", "createdAt": "2027-01-02T10:00:00.000Z"}
+            actions = {"robotId": "x", "actions": [{"id": "1", **reset}, {"id": "2", **reset}]}
+
+            robot.control.on_emergency_stop()
+            BotPartyClient.on_actions(client, actions)
+            robot.control.on_emergency_stop()
+            await asyncio.sleep(0.2)
+            assert robot.control.safety.emergency
 
     asyncio.run(scenario())
 
@@ -209,7 +232,7 @@ def test_reset_does_not_cancel_a_new_emergency_stop(monkeypatch) -> None:
 
             robot.hardware.emergency_stop = press_again  # type: ignore[method-assign]
             with pytest.raises(RuntimeError, match="pressed again"):
-                await robot.control.reset_emergency_stop()
+                await robot.control.reset_emergency_stop(robot.control.emergency_count)
             assert robot.control.safety.emergency
 
     asyncio.run(scenario())
