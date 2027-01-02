@@ -3,6 +3,7 @@ name: Check
 # Only pull requests: main moves by merging what was checked here.
 on:
   pull_request:
+    paths-ignore: ['ios/**', '.github/workflows/ios.yml']
   workflow_dispatch:
 
 concurrency:

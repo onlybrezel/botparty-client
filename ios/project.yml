@@ -1,0 +1,137 @@
+# The Xcode project is made from this file: run `xcodegen` in this folder.
+name: BotPartyRobot
+options:
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+  # Everybody builds with the same versions of the libraries.
+  postGenCommand: sh scripts/pin-packages.sh
+
+packages:
+  RobotKit:
+    path: RobotKit
+  LiveKit:
+    url: https://github.com/livekit/client-sdk-swift
+    exactVersion: 2.21.0
+  CoreBluetoothMock:
+    url: https://github.com/NordicSemiconductor/IOS-CoreBluetooth-Mock
+    exactVersion: 1.1.2
+
+settings:
+  base:
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    SUPPORTS_MACCATALYST: false
+    ENABLE_USER_SCRIPT_SANDBOXING: true
+    DEAD_CODE_STRIPPING: true
+
+targetTemplates:
+  App:
+    type: application
+    platform: iOS
+    sources:
+      - App/Sources
+      - App/Screens
+      - App/Assets.xcassets
+      - App/Resources/Fonts
+      - App/Resources/PrivacyInfo.xcprivacy
+      - path: App/Resources/Licences
+        type: folder
+    dependencies:
+      - package: RobotKit
+      - package: LiveKit
+    settings:
+      base:
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: App/${target_name}-Info.plist
+      properties: &info
+        CFBundleDisplayName: BotParty Robot
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        LSRequiresIPhoneOS: true
+        NSBluetoothAlwaysUsageDescription: Connects the board you pick, so that the robot can drive.
+        NSCameraUsageDescription: Viewers of your robot see this camera while the robot is on. It also scans the QR code.
+        NSMicrophoneUsageDescription: Viewers of your robot hear the microphone while you have it switched on.
+        NSLocalNetworkUsageDescription: Needed if your BotParty server is in this network.
+        UIAppFonts: [Figtree-Regular.ttf, Figtree-SemiBold.ttf, Figtree-Bold.ttf]
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        CFBundleURLTypes:
+          - CFBundleURLName: live.botparty.robot
+            CFBundleURLSchemes: [botparty-robot]
+
+targets:
+  BotPartyRobot:
+    templates: [App]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: live.botparty.robot
+        PRODUCT_NAME: BotParty Robot
+        PRODUCT_MODULE_NAME: BotPartyRobot
+
+  # The same app with a test picture and boards in software, for the simulator.
+  RobotSimulation:
+    templates: [App]
+    sources:
+      - App/Simulation
+    dependencies:
+      - package: CoreBluetoothMock
+    info:
+      path: App/RobotSimulation-Info.plist
+      properties:
+        <<: *info
+        CFBundleDisplayName: Robot Simulation
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: live.botparty.robot.simulation
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: SIMULATION DEBUG
+
+  BluetoothTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [Tests/Bluetooth]
+    dependencies:
+      - target: RobotSimulation
+      - package: CoreBluetoothMock
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: true
+        PRODUCT_BUNDLE_IDENTIFIER: live.botparty.robot.bluetoothtests
+
+  TourTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests/Tour]
+    dependencies:
+      - target: RobotSimulation
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: true
+        PRODUCT_BUNDLE_IDENTIFIER: live.botparty.robot.tourtests
+
+schemes:
+  BotPartyRobot:
+    build:
+      targets:
+        BotPartyRobot: all
+    archive:
+      config: Release
+  RobotSimulation:
+    build:
+      targets:
+        RobotSimulation: all
+        BluetoothTests: [test]
+        TourTests: [test]
+    test:
+      targets: [BluetoothTests, TourTests]
