@@ -43,7 +43,7 @@ class PhoneCamera(private val context: Context) {
     @Volatile private var streamPicture: Picture? = null
     @Volatile private var wantedFront = false
     @Volatile private var turn = 0
-    @Volatile private var nextFrameAt = 0L
+    private val pace = Pace()
 
     /** How the phone is held: 0, 90, 180 or 270. Kept while the screen is off. */
     @Volatile var displayRotation = 0
@@ -217,14 +217,12 @@ class PhoneCamera(private val context: Context) {
             val held = if (front) sensorAngle + displayRotation else sensorAngle + 360 - displayRotation
             val rotation = (held + extraRotation) % 360
             upright = rotation % 180 != 0
-            val turned = VideoFrame(frame.buffer, rotation, frame.timestampNs)
+            // Every camera counts time in its own way, and some start again at zero.
+            val now = System.nanoTime()
+            val turned = VideoFrame(frame.buffer, rotation, now)
             for (viewer in viewers) viewer.onFrame(turned)
             val picture = streamPicture ?: return
-            // Cameras often deliver more than they were asked for.
-            val interval = 1_000_000_000L / picture.fps
-            if (frame.timestampNs < nextFrameAt - interval / 4) return
-            nextFrameAt = maxOf(nextFrameAt + interval, frame.timestampNs + interval / 4)
-            stream?.onFrameCaptured(turned)
+            if (pace.takes(now, picture.fps)) stream?.onFrameCaptured(turned)
         }
     }
 

@@ -2,6 +2,7 @@ package live.botparty.robot
 
 import live.botparty.robot.media.CameraReport
 import live.botparty.robot.media.CameraState
+import live.botparty.robot.media.Pace
 import live.botparty.robot.media.Picture
 import live.botparty.robot.media.RestTimer
 import live.botparty.robot.media.Heat
@@ -65,5 +66,15 @@ class MediaTest {
         assertEquals("\"token: (hidden)\"", json["error"].toString())
         assertFalse("fps" in json)
         assertEquals("\"front\"", json["id"].toString())
+    }
+
+    @Test
+    fun `sends as many pictures as wanted`() {
+        val pace = Pace()
+        fun sent(start: Long, cameraFps: Int, wanted: Int) =
+            (0 until cameraFps * 4).count { pace.takes(start + it * 1_000_000_000L / cameraFps, wanted) } / 4
+        assertEquals(15, sent(start = 5_000_000_000_000, cameraFps = 30, wanted = 15))
+        assertEquals(25, sent(start = 7_000_000_000_000, cameraFps = 30, wanted = 25))
+        assertEquals(24, sent(start = 9_000_000_000_000, cameraFps = 24, wanted = 30))
     }
 }

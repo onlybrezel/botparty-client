@@ -31,8 +31,8 @@ Each robot belongs to one device. A phone with a new code replaces the Raspberry
 1. Wire the motors as in [Build your first robot](first-robot.md#arduino) and upload
    [botparty.ino](../examples/arduino/botparty/botparty.ino).
 2. Plug the Arduino into the phone with the adapter.
-3. Allow the app to use it. If Android offers to open the app for this board, choose **Always**; then it does not
-   ask again.
+3. Android asks whether the app may use the board. Tick **Always open BotParty Robot** and press **OK**; then it does
+   not ask again.
 
 The board appears on the main screen as **Ready to drive**. The app knows boards with their own USB (Uno R4, Leonardo,
 Micro, Pico) and with the chips CH340, CP210x, FTDI and PL2303.

@@ -10,6 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.viewinterop.AndroidView
@@ -45,7 +46,8 @@ fun CameraPreview(camera: PhoneCamera, mirror: Boolean, modifier: Modifier = Mod
         camera.addViewer(renderer)
         onStopOrDispose { camera.removeViewer(renderer) }
     }
-    AndroidView(factory = { renderer }, modifier, onRelease = { it.release() })
+    // Without clipping it erases the whole screen on Android 8 and 9.
+    AndroidView(factory = { renderer }, modifier.clipToBounds(), onRelease = { it.release() })
 }
 
 /** Tells the camera how the phone is held, for as long as the app is on the screen. */
