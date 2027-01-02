@@ -51,7 +51,8 @@ print(max(found, key=lambda r: [int(n) for n in r["version"].split(".")])["ident
     status=0
     xcodebuild test-without-building -project BotPartyRobot.xcodeproj -scheme RobotSimulation \
         -destination "id=$phone" -derivedDataPath build/simulator -clonedSourcePackagesDirPath build/packages \
-        -resultBundlePath "$bundle" -parallel-testing-enabled NO ${only[@]+"${only[@]}"} \
+        -resultBundlePath "$bundle" -parallel-testing-enabled NO \
+        -test-timeouts-enabled YES -maximum-test-execution-time-allowance 360 ${only[@]+"${only[@]}"} \
         > "build/$name.log" 2>&1 || status=$?
     kill -INT "$recorder" 2> /dev/null || true
     wait "$recorder" 2> /dev/null || true
