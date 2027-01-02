@@ -6,8 +6,8 @@ import UIKit
 @MainActor final class Robot: ObservableObject {
     @Published private(set) var view = RobotView()
     @Published private(set) var settings: Settings
-    /// Nil until the stored connection has been read.
-    @Published private(set) var connected: Bool?
+    /// The phone belongs to a robot.
+    @Published private(set) var connected = false
     /// The black screen that saves power. The robot goes on.
     @Published var dark = false { didSet { if dark != oldValue { applyDarkness() } } }
 
@@ -236,7 +236,10 @@ import UIKit
         applyDarkness(active: false)
     }
 
-    func didBecomeActive() { applyDarkness() }
+    func didBecomeActive() {
+        applyDarkness()
+        if !connected { connected = store.connection() != nil }
+    }
 
     /// The camera stops in the background, so the robot does too. iOS gives the app a few seconds for that.
     func didEnterBackground() {

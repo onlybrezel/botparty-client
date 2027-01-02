@@ -5,7 +5,7 @@ public enum Texts {
     public static let openPhoneSettings = "Open phone settings"
 
     // First start and new connection code
-    public static let setupTitle = "This phone becomes your robot"
+    public static let setupTitle = "Make this phone your robot"
     public static let setupText =
         "Open your robot's page on botparty.live on another screen. Scan the QR code there or type in the connection code."
     public static let newCodeTitle = "New connection code"

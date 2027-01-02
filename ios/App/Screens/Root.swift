@@ -18,7 +18,7 @@ struct Root: View {
 
     var body: some View {
         ZStack {
-            if robot.connected == true {
+            if robot.connected {
                 NavigationStack(path: $path) {
                     MainScreen(robot: robot, cameraAllowed: cameraAllowed, actions: Actions(
                         start: start, microphone: microphone, allowCamera: { allow(.video, Texts.cameraDenied) {} },
@@ -45,7 +45,7 @@ struct Root: View {
         } message: { link in
             Text([
                 link.server == defaultServer ? nil : Texts.linkServer(link.server),
-                robot.connected == true ? Texts.linkReplaces : nil,
+                robot.connected ? Texts.linkReplaces : nil,
                 Texts.linkText,
             ].compactMap { $0 }.joined(separator: "\n\n"))
         }
@@ -82,7 +82,7 @@ struct Root: View {
 
     private func scanned(_ connection: Connection) {
         scanning = false
-        if connection.server == defaultServer, robot.connected != true { return connect(connection) }
+        if connection.server == defaultServer, !robot.connected { return connect(connection) }
         // The question cannot appear while the scanner is still closing.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { question = connection }
     }
@@ -94,7 +94,11 @@ struct Root: View {
         Task {
             failure = await robot.connect(connection)
             busy = false
-            if robot.connected == true { path = failure == nil ? [] : [.newCode] }
+            if failure == nil {
+                path = []
+            } else if robot.connected, path.last != .newCode {
+                path = [.newCode] // after a link, to show what went wrong
+            }
         }
     }
 

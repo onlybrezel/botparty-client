@@ -3,7 +3,7 @@
 import XCTest
 
 final class StoreTests: XCTestCase {
-    func testSecretsStayInTheKeychain() throws {
+    @MainActor func testSecretsStayInTheKeychain() throws {
         let store = Store()
         _ = store.connection() // the first look after an installation clears old secrets
         let connection = Connection(server: "https://robots.example.com", code: "0123abcd-secret")

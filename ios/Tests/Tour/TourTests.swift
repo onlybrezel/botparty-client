@@ -98,7 +98,7 @@ final class TourTests: XCTestCase {
 
     func testTour() {
         app.launch()
-        see("This phone becomes your robot")
+        see("Make this phone your robot")
         picture("setup")
         tap("Use another server")
         type("http://127.0.0.1:8088", into: "Server")

@@ -47,14 +47,35 @@ final class PictureTests: XCTestCase {
         camera.scan(nil)
     }
 
-    func testTheCameraRunsOnlyWhileSomebodyNeedsIt() {
-        final class Source: PictureSource {
-            var onShot: ((Shot) -> Void)?
-            var onProblem: ((String?) -> Void)?
-            let log = Shared<[String]>([])
-            func start(front: Bool, picture: Picture) { log.change { $0.append("\(front) \(picture.width)") } }
-            func stop() { log.change { $0.append("stop") } }
+    /// A camera without pictures.
+    private final class Source: PictureSource {
+        var onShot: ((Shot) -> Void)?
+        var onProblem: ((String?) -> Void)?
+        var answer: String?
+        let log = Shared<[String]>([])
+        func start(front: Bool, picture: Picture) {
+            log.change { $0.append("\(front) \(picture.width)") }
+            onProblem?(answer)
         }
+        func stop() { log.change { $0.append("stop") } }
+    }
+
+    func testACameraWithoutPicturesIsStartedAgain() {
+        for (answer, shown) in [(nil, Texts.cameraFrozen), (Texts.cameraFailed, Texts.cameraFailed)] {
+            let source = Source()
+            source.answer = answer
+            let camera = PhoneCamera(source: source, patience: 0.3)
+            let problems = Shared<[String?]>([])
+            camera.onProblem = { problem in problems.change { $0.append(problem) } }
+            camera.use(.preview, true)
+            for _ in 0 ..< 500 where source.log.value.count < 5 { Thread.sleep(forTimeInterval: 0.01) }
+            XCTAssertEqual(source.log.value.prefix(5), ["false 1280", "stop", "false 1280", "stop", "false 1280"])
+            XCTAssertEqual(problems.value, [shown]) // it does not flicker
+            camera.use(.preview, false)
+        }
+    }
+
+    func testTheCameraRunsOnlyWhileSomebodyNeedsIt() {
         let source = Source()
         let camera = PhoneCamera(source: source)
         camera.use(.preview, true)

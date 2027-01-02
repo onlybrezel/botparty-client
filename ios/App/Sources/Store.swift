@@ -1,6 +1,7 @@
 import Foundation
 import RobotKit
 import Security
+import UIKit
 
 /// Secrets in the keychain of this phone. They are in no backup and do not move to a new phone.
 enum Vault {
@@ -61,7 +62,9 @@ struct Store {
         defaults.set(try? JSONEncoder().encode(settings), forKey: "settings")
     }
 
-    func connection() -> Connection? {
+    @MainActor func connection() -> Connection? {
+        // After a restart iOS can start the app before anybody has unlocked the phone. Nothing can be read then.
+        guard UIApplication.shared.isProtectedDataAvailable || defaults.bool(forKey: "installed") else { return nil }
         // The keychain outlives the app. After a new installation the phone starts from the beginning.
         if !defaults.bool(forKey: "installed") {
             Vault.put("connection", nil)

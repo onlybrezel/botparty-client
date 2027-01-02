@@ -29,6 +29,9 @@ final class PhoneCamera: @unchecked Sendable {
     /// Called on any thread.
     var onProblem: (@Sendable (String?) -> Void)?
 
+    /// Without a picture for this long, something is wrong.
+    private let patience: Double
+
     private let queue = DispatchQueue(label: "live.botparty.robot.camera", qos: .userInitiated)
     private let lock = NSLock()
     private let scaler = Scaler()
@@ -51,15 +54,12 @@ final class PhoneCamera: @unchecked Sendable {
     private var lastShot = 0.0
     private var shownProblem: String?
 
-    init(source: PictureSource) {
+    init(source: PictureSource, patience: Double = 6) {
         self.source = source
+        self.patience = patience
         source.onShot = { [weak self] in self?.take($0) }
         source.onProblem = { [weak self] problem in
-            self?.queue.async {
-                self?.sourceProblem = problem
-                self?.lock.withLock { self?.lastShot = monotonicSeconds() }
-                self?.show(problem)
-            }
+            self?.queue.async { self?.changed(problem) }
         }
     }
 
@@ -138,25 +138,38 @@ final class PhoneCamera: @unchecked Sendable {
             return show(nil)
         }
         if let running, running == (front, picture) { return }
-        if running == nil { lock.withLock { lastShot = monotonicSeconds() } }
         running = (front, picture)
         source.start(front: front, picture: picture)
         if watchdog == nil { watch() }
     }
 
-    /// A camera can freeze without an error.
+    private func changed(_ problem: String?) {
+        // It gets time for the first picture, also after a problem.
+        if problem != sourceProblem { lock.withLock { lastShot = monotonicSeconds() } }
+        sourceProblem = problem
+        // A frozen camera is not fine yet only because it has started again.
+        if problem != nil || self.problem != Texts.cameraFrozen { show(problem) }
+    }
+
+    /// A camera can freeze without an error, or fail to start.
     private func watch() {
+        lock.withLock { lastShot = monotonicSeconds() }
+        var triedAt = 0.0
+        let patience = patience
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + 2, repeating: 2)
+        timer.schedule(deadline: .now() + patience / 3, repeating: patience / 3)
         timer.setEventHandler { [weak self] in
-            guard let self, sourceProblem == nil else { return }
-            let quiet = monotonicSeconds() - lock.withLock { self.lastShot }
-            if quiet < 6 { return show(nil) }
-            if problem == nil {
-                RobotLog.warn("The camera sends no pictures, starting it again")
-                restart()
+            guard let self, sourceProblem == nil || sourceProblem == Texts.cameraFailed else { return }
+            let now = monotonicSeconds()
+            if now - lock.withLock({ self.lastShot }) < patience {
+                if sourceProblem == nil { show(nil) }
+                return
             }
-            show(Texts.cameraFrozen)
+            if sourceProblem == nil { show(Texts.cameraFrozen) }
+            guard now - triedAt >= patience else { return }
+            triedAt = now
+            RobotLog.warn("The camera sends no pictures, starting it again")
+            restart()
         }
         timer.resume()
         watchdog = timer

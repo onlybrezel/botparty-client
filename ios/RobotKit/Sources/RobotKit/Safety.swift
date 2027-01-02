@@ -66,8 +66,8 @@ public final class Safety: @unchecked Sendable {
     }
 
     func hold(_ on: Bool) {
-        if on { stop() }
         lock.withLock { interrupted = on }
+        if on { stop() } // last, so that no permit from in between stays valid
     }
 
     /// Allow commands again after a normal stop. Does nothing during an emergency stop.
