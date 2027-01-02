@@ -1,5 +1,10 @@
 # Changelog
 
+## iPhone app 0.1.0
+
+- New: an app that turns an iPhone into a robot, with its camera, its microphone and an Arduino or ESP32 on
+  Bluetooth.
+
 ## Android app 0.1.0
 
 - New: an app that turns an Android phone into a robot, with its camera, its microphone and an Arduino or ESP32 on
